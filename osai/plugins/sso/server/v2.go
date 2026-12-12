@@ -177,7 +177,7 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 	ret := cfg.v2Return(r.URL.Query().Get("return"))
 	switch requestPath {
 	case "signin", "signup":
-		flow := v2Flow{Return: ret, Action: "login", Until: time.Now().Unix() + v2MaxAge}
+		flow := newV2Flow(ret, "login")
 		if userID == "" {
 			if p.v2WriteFlow(w, cfg, flow) {
 				page := "/login"
@@ -191,16 +191,7 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 			p.v2Advance(w, r, cfg, flow)
 		}
 	case "continue":
-		if userID == "" {
-			http.Redirect(w, r, cfg.V2ChatOrigin+"/login", http.StatusFound)
-			break
-		}
-		flow, ok := p.v2ReadFlow(r, cfg)
-		if !ok || flow.Action != "login" || flow.Hop != 0 {
-			flow = v2Flow{Return: ret, Action: "login", Until: time.Now().Unix() + v2MaxAge}
-		}
-		p.markChained(c.SessionId)
-		p.v2Advance(w, r, cfg, flow)
+		p.v2Continue(c, w, r, cfg, userID, ret)
 	case "signout":
 		if c.SessionId != "" {
 			if err := p.API.RevokeSession(c.SessionId); err != nil {
@@ -214,11 +205,12 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 		setCookie(w, model.SessionCookieUser, "", -1, false)
 		setCookie(w, model.SessionCookieCsrf, "", -1, false)
 		setCookie(w, signoutCookie, "", -1, false)
-		p.v2Advance(w, r, cfg, v2Flow{Return: ret, Action: "logout", Until: time.Now().Unix() + v2MaxAge})
+		p.v2Advance(w, r, cfg, newV2Flow(ret, "logout"))
 	case "account":
 		p.renderAccount(w, r, userID, cfg.V2ChatOrigin, v2Base, cfg.V2ForumOrigin, cfg.V2WWWOrigin, cfg.V2RocketOrigin)
 	case "api/v1/status":
-		p.status(c, w, userID)
+		flow, ok := p.v2ReadFlow(r, cfg)
+		p.writeStatus(c, w, userID, true, ok && flow.Action == "login" && flow.Hop == 0)
 	case "next":
 		flow, ok := p.v2ReadFlow(r, cfg)
 		if !ok || flow.Hop == 0 || flow.State == "" || subtle.ConstantTimeCompare([]byte(flow.State), []byte(r.URL.Query().Get("state"))) != 1 ||
@@ -231,20 +223,74 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 	return true
 }
 
+func v2State() string {
+	nonce := make([]byte, 24)
+	rand.Read(nonce)
+	return base64.RawURLEncoding.EncodeToString(nonce)
+}
+
+func newV2Flow(ret, action string) v2Flow {
+	return v2Flow{Return: ret, Action: action, State: v2State(), Until: time.Now().Unix() + v2MaxAge}
+}
+
+func (p *Plugin) v2Continue(c *plugin.Context, w http.ResponseWriter, r *http.Request, cfg *configuration, userID, ret string) {
+	if _, err := r.Cookie(v2Cookie); err == nil {
+		flow, ok := p.v2ReadFlow(r, cfg)
+		if !ok {
+			http.Error(w, "shared authentication continuation is invalid or expired", http.StatusBadRequest)
+			return
+		}
+		if flow.Action == "login" && userID == "" {
+			http.Redirect(w, r, cfg.V2ChatOrigin+"/login", http.StatusFound)
+			return
+		}
+		if flow.Hop > 0 {
+			// A browser retry may arrive while the current app handoff is pending.
+			// Resume that hop with the same state and final return.
+			v2RedirectHop(w, r, cfg, flow)
+			return
+		}
+		p.markChained(c.SessionId)
+		p.v2Advance(w, r, cfg, flow)
+		return
+	}
+	if userID == "" || c.SessionId == "" {
+		http.Redirect(w, r, cfg.V2ChatOrigin+"/login", http.StatusFound)
+		return
+	}
+	// A fresh native login has no continuation cookie. Claim the existing
+	// per-session marker atomically so concurrent retries cannot restart it.
+	started, err := p.API.KVSetWithOptions(chainedKey+c.SessionId, []byte("1"), model.PluginKVSetOptions{
+		Atomic: true, ExpireInSeconds: chainedTTL,
+	})
+	if err != nil {
+		http.Error(w, "shared authentication is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !started {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	p.v2Advance(w, r, cfg, newV2Flow(ret, "login"))
+}
+
+func v2RedirectHop(w http.ResponseWriter, r *http.Request, cfg *configuration, flow v2Flow) {
+	next := cfg.V2ChatOrigin + v2Base + "/next?state=" + flow.State
+	target := cfg.v2Origins()[flow.Hop-1] + "/auth/osai/" + flow.Action + "?return=" + url.QueryEscape(next)
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
 func (p *Plugin) v2Advance(w http.ResponseWriter, r *http.Request, cfg *configuration, flow v2Flow) {
-	hops := cfg.v2Origins()
-	if flow.Hop == len(hops) {
+	if flow.Hop == len(cfg.v2Origins()) {
 		setCookie(w, v2Cookie, "", -1, true)
 		http.Redirect(w, r, cfg.v2Return(flow.Return), http.StatusFound)
 		return
 	}
-	nonce := make([]byte, 24)
-	rand.Read(nonce)
-	flow.State = base64.RawURLEncoding.EncodeToString(nonce)
-	next := cfg.V2ChatOrigin + v2Base + "/next?state=" + flow.State
-	target := hops[flow.Hop] + "/auth/osai/" + flow.Action + "?return=" + url.QueryEscape(next)
+	if flow.Hop > 0 {
+		flow.State = v2State()
+	}
 	flow.Hop++
 	if p.v2WriteFlow(w, cfg, flow) {
-		http.Redirect(w, r, target, http.StatusFound)
+		v2RedirectHop(w, r, cfg, flow)
 	}
 }

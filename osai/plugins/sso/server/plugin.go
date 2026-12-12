@@ -265,6 +265,10 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (p *Plugin) status(c *plugin.Context, w http.ResponseWriter, userID string) {
+	p.writeStatus(c, w, userID, false, false)
+}
+
+func (p *Plugin) writeStatus(c *plugin.Context, w http.ResponseWriter, userID string, shared, pending bool) {
 	if userID == "" || c.SessionId == "" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -274,7 +278,12 @@ func (p *Plugin) status(c *plugin.Context, w http.ResponseWriter, userID string)
 		http.Error(w, "kv error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]bool{"chain": v == nil})
+	status := map[string]bool{"chain": v == nil}
+	if shared {
+		status["shared"] = true
+		status["chain"] = status["chain"] || pending
+	}
+	writeJSON(w, status)
 }
 
 // DisplayName is the one name all three sites show: nickname, else username.

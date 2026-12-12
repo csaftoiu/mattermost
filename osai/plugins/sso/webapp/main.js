@@ -48,8 +48,12 @@
                         window.location.assign(BASE + '/continue?return=' + encodeURIComponent(window.location.href));
                     };
                     go();
-                    setTimeout(go, 1500);
-                    setTimeout(go, 4000);
+                    // A shared trip crosses several full-page redirects. A later
+                    // timer from this document can still cancel the final navigation.
+                    if (!d.shared) {
+                        setTimeout(go, 1500);
+                        setTimeout(go, 4000);
+                    }
                 }).
                 catch(function () { /* chat keeps working; the trip runs on the next login */ });
         }
