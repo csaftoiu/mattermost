@@ -11,7 +11,7 @@ Does, in order, before any public traffic is routed:
 import json, os, secrets, subprocess, sys, urllib.error, urllib.request
 
 ENV = sys.argv[1]
-PLUGINS = sys.argv[2:]
+PLUGINS = [os.path.abspath(p) for p in sys.argv[2:]]
 assert ENV in ("bench", "prod") and PLUGINS, __doc__
 PORT = {"bench": 18872, "prod": 8872}[ENV]
 SUFFIX = {"bench": ":18443", "prod": ""}[ENV]
