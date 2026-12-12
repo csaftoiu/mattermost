@@ -19,6 +19,7 @@ CHAT = "https://osai-defense-chat.zapto.org" + SUFFIX
 FORUM = "https://osai-defenders.zapto.org" + SUFFIX
 WWW = "https://osai-defense.zapto.org" + SUFFIX
 BACKEND = f"http://127.0.0.1:{PORT}"
+HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = "/home/ds/osai-sso" + ("/bench" if ENV == "bench" else "")
 CONTAINER = f"osaichat-{ENV}-app"
 UID = subprocess.check_output(["id", "-u", "osaichat"], text=True).strip()
@@ -102,6 +103,19 @@ def login(creds):
     return headers["Token"]
 
 
+def upload_brand_image(token):
+    with open(os.path.join(HERE, "brand.png"), "rb") as f:
+        png = f.read()
+    boundary = secrets.token_hex(16)
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"brand.png\"\r\n"
+            f"Content-Type: image/png\r\n\r\n").encode() + png + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(BACKEND + "/api/v4/brand/image", data=body, method="POST", headers={
+        "Content-Type": f"multipart/form-data; boundary={boundary}", "Authorization": "Bearer " + token,
+        "X-Requested-With": "XMLHttpRequest"})
+    with urllib.request.urlopen(req) as r:
+        assert r.status in (200, 201), f"brand image HTTP {r.status}"
+
+
 def ensure_client(token, name, origin, env_file, admin_id):
     have = read_env(env_file)
     status, _, apps = api("GET", "/api/v4/oauth/apps?per_page=200", token=token)
@@ -142,6 +156,7 @@ def main():
 
     token = login(admin)
     try:
+        upload_brand_image(token)
         ids = [ensure_client(token, "OSAI Forum & Wiki", FORUM, f"{OUT}/forum.env", admin_id),
                ensure_client(token, "OSAI Website", WWW, f"{OUT}/www.env", admin_id)]
     finally:

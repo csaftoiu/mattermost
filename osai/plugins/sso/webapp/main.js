@@ -14,7 +14,7 @@
 
     function Plugin() {}
 
-    Plugin.prototype.initialize = function (registry) {
+    Plugin.prototype.initialize = function (registry, store) {
         registry.registerMainMenuAction('Account (all OSAI sites)', function () {
             window.location.assign(BASE + '/account');
         });
@@ -22,14 +22,25 @@
             return;
         }
 
-        fetch(BASE + '/api/v1/status', {credentials: 'same-origin'}).
-            then(function (r) { return r.ok ? r.json() : null; }).
-            then(function (d) {
-                if (d && d.chain) {
-                    window.location.assign(BASE + '/continue?return=' + encodeURIComponent(window.location.href));
-                }
-            }).
-            catch(function () { /* chat keeps working; the trip runs on the next login */ });
+        // The plugin loads before login too, so check each time a user becomes signed in.
+        var checkedFor = null;
+        function maybeChain() {
+            var id = store.getState().entities.users.currentUserId;
+            if (!id || id === checkedFor) {
+                return;
+            }
+            checkedFor = id;
+            fetch(BASE + '/api/v1/status', {credentials: 'same-origin'}).
+                then(function (r) { return r.ok ? r.json() : null; }).
+                then(function (d) {
+                    if (d && d.chain) {
+                        window.location.assign(BASE + '/continue?return=' + encodeURIComponent(window.location.href));
+                    }
+                }).
+                catch(function () { /* chat keeps working; the trip runs on the next login */ });
+        }
+        store.subscribe(maybeChain);
+        maybeChain();
 
         var leaving = false;
         registry.registerReducer(function (state, action) {

@@ -83,12 +83,16 @@ func (p *Plugin) chatOrigin() string {
 	return o
 }
 
-// safeReturn accepts only absolute https URLs on the three configured origins.
+// safeReturn accepts absolute https URLs on the three configured origins, and
+// chat-relative paths ("/public/..."), which resolve against the chat origin.
 func (p *Plugin) safeReturn(raw string) string {
 	cfg := p.config()
 	chat := p.chatOrigin()
 	if raw == "" || len(raw) > maxReturnLen || strings.ContainsAny(raw, "\\") {
 		return chat + "/"
+	}
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		raw = chat + raw
 	}
 	for _, r := range raw {
 		if r < 0x20 || r == 0x7f {
