@@ -26,6 +26,8 @@ var assets embed.FS
 const (
 	pluginBase   = "/plugins/org.osaidefense.sso"
 	returnCookie = "osai_return"
+	// set by the chat web app on native "Log out"; the next page load runs the sign-out trip
+	signoutCookie = "osai_signout"
 	chainedKey   = "chained:"
 	chainedTTL   = 30 * 24 * 3600
 	maxReturnLen = 2048
@@ -223,6 +225,7 @@ func (p *Plugin) signout(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 	setCookie(w, model.SessionCookieUser, "", -1, false)
 	setCookie(w, model.SessionCookieCsrf, "", -1, false)
 	setCookie(w, returnCookie, "", -1, true)
+	setCookie(w, signoutCookie, "", -1, false)
 	http.Redirect(w, r, p.chain("logout", ret), http.StatusFound)
 }
 
