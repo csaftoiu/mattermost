@@ -26,8 +26,18 @@ os.chdir("/")
 
 
 def podman(*args, **kw):
-    return subprocess.run(["sudo", "-u", "osaichat", f"XDG_RUNTIME_DIR=/run/user/{UID}", "podman", *args],
-                          check=True, text=True, capture_output=True, **kw).stdout
+    r = subprocess.run(["sudo", "-u", "osaichat", f"XDG_RUNTIME_DIR=/run/user/{UID}", "podman", *args],
+                       text=True, capture_output=True, **kw)
+    if r.returncode:
+        sys.exit(f"podman {args[:4]} failed: {r.stderr.strip()[-500:]}")
+    return r.stdout
+
+
+def plugin_config(values):
+    patch = json.dumps({"PluginSettings": {"Plugins": {"org.osaidefense.sso": values}}})
+    podman("exec", "-i", CONTAINER, "sh", "-c",
+           "cat > /tmp/osai-patch.json && mmctl --local config patch /tmp/osai-patch.json && rm /tmp/osai-patch.json",
+           input=patch)
 
 
 def mmctl(*args):
@@ -125,9 +135,6 @@ def main():
         mmctl("team", "create", "--name", "osai", "--display-name", "OSAI Defense")
     mmctl("team", "modify", "osai", "--public")
 
-    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.forumorigin", FORUM)
-    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.wwworigin", WWW)
-    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.teamname", "osai")
 
     admin_id, admin = ensure_user("claudiu", "Claudiu", "sysadmin@deepersystems.com", f"{OUT}/admin.env", True)
     test_id, _ = ensure_user("osai-test", "OSAI Test", "osai-test@example.invalid", f"{OUT}/test-account.env", False)
@@ -138,9 +145,7 @@ def main():
                ensure_client(token, "OSAI Website", WWW, f"{OUT}/www.env", admin_id)]
     finally:
         api("POST", "/api/v4/users/logout", {}, token=token)
-    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.profileclientids", ",".join(ids))
-    mmctl("plugin", "disable", "org.osaidefense.sso")
-    mmctl("plugin", "enable", "org.osaidefense.sso")
+    plugin_config({"forumorigin": FORUM, "wwworigin": WWW, "teamname": "osai", "profileclientids": ",".join(ids)})
     print(f"provisioned {ENV}: admin id {admin_id}, test id {test_id}, env files in {OUT}/")
 
 
