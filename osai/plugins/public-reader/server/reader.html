@@ -45,7 +45,7 @@
       <a href="https://osai-defense.zapto.org">Website</a>
       <a href="https://osai-defenders.zapto.org">Forum &amp; Wiki</a>
       <a href="/public/" aria-current="true">Chat</a>
-      <a class="sign-in" href="{{.SignIn}}">Sign in</a>
+      {{if .Native}}<a class="sign-in" href="{{.Native}}">Open in chat</a>{{else}}<a class="sign-in" href="{{.SignIn}}">Sign in</a>{{end}}
     </nav>
   </header>
   <main>

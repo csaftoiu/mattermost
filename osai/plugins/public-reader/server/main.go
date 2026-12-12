@@ -64,8 +64,8 @@ func (r *Reader) OnConfigurationChange() error {
 	return nil
 }
 
-func (r *Reader) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, req *http.Request) {
-	serve(r.API, r.published.Load(), r.downloads, w, req)
+func (r *Reader) ServeHTTP(ctx *plugin.Context, w http.ResponseWriter, req *http.Request) {
+	serve(r.API, r.published.Load(), r.downloads, ctx.SessionId != "", w, req)
 }
 
 func publicTeam(api readerAPI, pub *settings) *model.Team {
@@ -135,10 +135,10 @@ type postView struct {
 	Files                               []link
 }
 type page struct {
-	Title, ChannelURL, SignIn, Previous, Next string
-	Index                                     bool
-	Channels                                  []link
-	Posts                                     []postView
+	Title, ChannelURL, SignIn, Native, Previous, Next string
+	Index                                             bool
+	Channels                                          []link
+	Posts                                             []postView
 }
 
 func renderPost(api readerAPI, post *model.Post, channelURL string) postView {
@@ -169,8 +169,8 @@ func renderPost(api readerAPI, post *model.Post, channelURL string) postView {
 	return result
 }
 
-func serve(api readerAPI, pub *settings, slots chan struct{}, w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -194,7 +194,9 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, w http.ResponseWri
 	canonical := publicPrefix
 	if path == "" {
 		data.Index = true
+		data.Native = "/"
 		if team := publicTeam(api, pub); team != nil {
+			data.Native += url.PathEscape(team.Name) + "/"
 			const batchSize = 100
 			for i := 0; ; i++ {
 				channels, err := api.GetPublicChannelsForTeam(team.Id, i, batchSize)
@@ -230,6 +232,8 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, w http.ResponseWri
 		channelURL := publicPrefix + "channel/" + channel.Id
 		canonical = channelURL
 		data.Title = channel.DisplayName
+		teamURL := "/" + url.PathEscape(pub.TeamName)
+		data.Native = teamURL + "/channels/" + url.PathEscape(channel.Name)
 		switch {
 		case len(parts) == 2:
 			list, err := api.GetPostsForChannel(channel.Id, current, pageSize)
@@ -261,6 +265,7 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, w http.ResponseWri
 			}
 			// A thread page only accepts replies to the already-authorized root.
 			canonical += "/thread/" + root.Id
+			data.Native = teamURL + "/pl/" + root.Id
 			data.ChannelURL = channelURL
 			var replies []*model.Post
 			for _, id := range list.Order {
@@ -306,7 +311,10 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, w http.ResponseWri
 	if current > 0 {
 		data.Previous = pageLink(canonical, current-1)
 	}
-	data.SignIn = "/sso/signin?return=" + url.QueryEscape(pageLink(canonical, current))
+	if !signedIn {
+		data.Native = ""
+		data.SignIn = "/sso/signin?return=" + url.QueryEscape(pageLink(canonical, current))
+	}
 	var buf bytes.Buffer
 	if err := view.Execute(&buf, data); err != nil {
 		http.Error(w, "Chat temporarily unavailable", 503)
@@ -314,9 +322,11 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, w http.ResponseWri
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
-	if req.Method == http.MethodGet {
-		_, _ = buf.WriteTo(w)
+	if req.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
 	}
+	_, _ = buf.WriteTo(w)
 }
 
 func pageLink(path string, page int) string {
@@ -366,9 +376,11 @@ func serveFile(api readerAPI, pub *settings, slots chan struct{}, w http.Respons
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name}))
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
-	if req.Method == http.MethodGet {
-		_, _ = w.Write(content)
+	if req.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
 	}
+	_, _ = w.Write(content)
 }
 
 func main() {

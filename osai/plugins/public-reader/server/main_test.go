@@ -94,7 +94,7 @@ func TestPublicReader(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			serve(f, published, slots, w, httptest.NewRequest(tc.method, tc.path, nil))
+			serve(f, published, slots, false, w, httptest.NewRequest(tc.method, tc.path, nil))
 			if w.Code != tc.code {
 				t.Fatalf("status %d, want %d", w.Code, tc.code)
 			}
@@ -120,9 +120,15 @@ func TestPublicReader(t *testing.T) {
 	if f.fileReads != 1 {
 		t.Fatalf("expected one file body read, got %d", f.fileReads)
 	}
+	signedIn := httptest.NewRecorder()
+	serve(f, published, slots, true, signedIn, httptest.NewRequest(http.MethodGet, channel+"/thread/"+root, nil))
+	if !strings.Contains(signedIn.Body.String(), "href=\"/osai/pl/"+root+"\">Open in chat") ||
+		strings.Contains(signedIn.Body.String(), "/sso/signin") {
+		t.Error("signed-in reader did not link to the native thread")
+	}
 	f.closeDuringRead = true
 	w := httptest.NewRecorder()
-	serve(f, published, slots, w, httptest.NewRequest(http.MethodGet, file, nil))
+	serve(f, published, slots, false, w, httptest.NewRequest(http.MethodGet, file, nil))
 	if w.Code != 404 || strings.Contains(w.Body.String(), "public bytes") {
 		t.Fatalf("file escaped after channel became private: HTTP %d", w.Code)
 	}
