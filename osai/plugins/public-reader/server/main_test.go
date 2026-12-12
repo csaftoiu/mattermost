@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -130,6 +131,30 @@ func TestPublicReader(t *testing.T) {
 	serve(f, &settings{TeamName: "osai", RocketOrigin: "https://rocket.example"}, slots, false, four, httptest.NewRequest(http.MethodGet, "/", nil))
 	if b := four.Body.String(); !strings.Contains(b, ">Mattermost</a>") || !strings.Contains(b, `href="https://rocket.example/">Rocket.Chat`) {
 		t.Error("four-site nav missing")
+	}
+	shared := *published
+	shared.V2ChatOrigin = "https://mm.example:28443"
+	shared.V2AuthOrigin = "https://auth.example"
+	shared.V2WWWOrigin = "https://www.example"
+	shared.V2ForumOrigin = "https://forum.example"
+	shared.V2RocketOrigin = "https://chat.example"
+	newHost := httptest.NewRecorder()
+	serve(f, &shared, slots, false, newHost, httptest.NewRequest(http.MethodGet, shared.V2ChatOrigin+channel+"?page=2&jump=%2B", nil))
+	newBody := newHost.Body.String()
+	for _, link := range []string{
+		`href="https://www.example"`, `href="https://forum.example"`, `href="https://chat.example/"`,
+		"https://auth.example/sso/signin?return=" + url.QueryEscape(shared.V2ChatOrigin+"/public"+channel+"?page=2&jump=%2B"),
+	} {
+		if !strings.Contains(newBody, link) {
+			t.Errorf("missing new-host link %q", link)
+		}
+	}
+	legacyHost := httptest.NewRecorder()
+	serve(f, &shared, slots, false, legacyHost, httptest.NewRequest(http.MethodGet, "https://osai-defense-chat.zapto.org/", nil))
+	legacyBody := legacyHost.Body.String()
+	if strings.Contains(legacyBody, "auth.example") || !strings.Contains(legacyBody, "https://osai-defenders.zapto.org") ||
+		!strings.Contains(legacyBody, `href="/sso/signin?return=`) {
+		t.Error("legacy host navigation switched to the new sites")
 	}
 	f.closeDuringRead = true
 	w := httptest.NewRecorder()

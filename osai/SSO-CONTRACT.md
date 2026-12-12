@@ -122,3 +122,37 @@ legacy trip. Old shared logout continues to cover old Mattermost, Forum and
 Website. V2 logout covers all four new sites. Public old Rocket links may
 redirect to the new host; never redirect an in-flight legacy OAuth callback
 or forward its code or state.
+
+### Private client registration and release sequence
+
+- Build the SSO and public reader plugins at the reviewed clean main commit.
+  Deploy the auth front door from `osai/deploy/auth-worker` only after private
+  browser readiness. Its only backend operation is a fixed browser redirect;
+  it needs no credential bindings.
+- Run `python3 osai/deploy/provision_v2_oauth.py` to print the three exact
+  callback URLs without contacting Mattermost. With authorized provider
+  access, use `--apply --operator-json <restricted-file> --output-dir
+  <restricted-directory>`. The protected JSON contains `login_id`,
+  `password`, and `expected_admin_mm_id` from the existing provider operator
+  and current Forum admin configuration. The helper registers the new apps
+  only, then emits separate 0600 JSON maps. Run one operator process against
+  the dedicated output directory. Review before retry if an app was created
+  but its file could not be saved; the helper refuses silent replacement.
+- Hand the Forum, Website, and Rocket JSON files to their owners through a
+  private pipe. Use Worker config for public origins. Append only dedicated
+  client IDs required by profile readers to the existing comma-separated
+  `ProfileClientIDs` list, preserving existing IDs and plugin settings.
+  Registration leaves this list unchanged.
+- Verify the signed-in account page and anonymous reader on both hosts.
+  After the new auth front door is ready and all v2 hops have passed,
+  configure the public reader's `V2ChatOrigin`, `V2AuthOrigin`, `V2WWWOrigin`,
+  `V2ForumOrigin`, and `V2RocketOrigin` for the canonical sites; the old
+  host keeps the original navigation. The script-free reader can include
+  the request path and query in a sign-in link; URL fragments stay in the
+  browser until a client starts an explicit continuation.
+- For rollback, close the hosted auth front door, clear only the v2 plugin
+  and reader origin settings, and route through the known-good legacy
+  endpoints. Revoke the three new registrations and remove their allowlist
+  entries only if separately authorized. Preserve the old clients, immutable
+  admin mapping, store, and accounts. Existing v1 Rocket behavior can be
+  restored only if the legacy Rocket app callback origin is restored too.

@@ -38,12 +38,12 @@
 <body>
   <header>
     <nav aria-label="OSAI Defense">
-      <a class="brand" href="https://osai-defense.zapto.org">
+      <a class="brand" href="{{.Website}}">
         <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#0a1730"/><path d="M20 7a13 13 0 1 1-11.2 6.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle cx="8.8" cy="13.5" r="2.8" fill="#5b8cff"/><circle cx="20" cy="20" r="3.6" fill="#fff"/></svg>
         OSAI Defense
       </a>
-      <a href="https://osai-defense.zapto.org">Website</a>
-      <a href="https://osai-defenders.zapto.org">Forum &amp; Wiki</a>
+      <a href="{{.Website}}">Website</a>
+      <a href="{{.Forum}}">Forum &amp; Wiki</a>
       {{if .Rocket}}<a href="/public/" aria-current="true">Mattermost</a>
       <a href="{{.Rocket}}/">Rocket.Chat</a>{{else}}<a href="/public/" aria-current="true">Chat</a>{{end}}
       {{if .Native}}<a class="sign-in" href="{{.Native}}">Open in chat</a>{{else}}<a class="sign-in" href="{{.SignIn}}">Sign in</a>{{end}}

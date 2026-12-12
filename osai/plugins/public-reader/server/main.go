@@ -33,8 +33,13 @@ var view = template.Must(template.New("reader").Parse(pageHTML))
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 type settings struct {
-	TeamName     string
-	RocketOrigin string // empty: nav shows one "Chat"; set: "Mattermost" + "Rocket.Chat"
+	TeamName       string
+	RocketOrigin   string // empty: nav shows one "Chat"; set: "Mattermost" + "Rocket.Chat"
+	V2ChatOrigin   string
+	V2AuthOrigin   string
+	V2WWWOrigin    string
+	V2ForumOrigin  string
+	V2RocketOrigin string
 }
 
 type readerAPI interface {
@@ -62,15 +67,23 @@ func (r *Reader) OnConfigurationChange() error {
 		return err
 	}
 	cfg.TeamName = strings.TrimSpace(cfg.TeamName)
-	if cfg.RocketOrigin != "" {
-		u, err := url.Parse(cfg.RocketOrigin)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			r.published.Store(nil)
-			return fmt.Errorf("invalid RocketOrigin %q", cfg.RocketOrigin)
-		}
+	if cfg.RocketOrigin != "" && !exactHTTPSOrigin(cfg.RocketOrigin) {
+		r.published.Store(nil)
+		return fmt.Errorf("invalid RocketOrigin")
+	}
+	v2Origins := []string{cfg.V2ChatOrigin, cfg.V2AuthOrigin, cfg.V2WWWOrigin, cfg.V2ForumOrigin, cfg.V2RocketOrigin}
+	if slices.ContainsFunc(v2Origins, func(origin string) bool { return origin != "" }) &&
+		slices.ContainsFunc(v2Origins, func(origin string) bool { return !exactHTTPSOrigin(origin) }) {
+		r.published.Store(nil)
+		return fmt.Errorf("public shared authentication requires all five HTTPS origins")
 	}
 	r.published.Store(&cfg)
 	return nil
+}
+
+func exactHTTPSOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && origin == "https://"+u.Host
 }
 
 func (r *Reader) ServeHTTP(ctx *plugin.Context, w http.ResponseWriter, req *http.Request) {
@@ -145,7 +158,7 @@ type postView struct {
 }
 type page struct {
 	Title, ChannelURL, SignIn, Native, Previous, Next string
-	Rocket                                            string
+	Website, Forum, Rocket                            string
 	Index                                             bool
 	Channels                                          []link
 	Posts                                             []postView
@@ -200,8 +213,14 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 	}
 	path := strings.TrimPrefix(req.URL.Path, "/")
 	parts := strings.Split(path, "/")
-	data := page{Title: "Public Chat"}
-	if pub != nil {
+	data := page{
+		Title: "Public Chat", Website: "https://osai-defense.zapto.org",
+		Forum: "https://osai-defenders.zapto.org",
+	}
+	v2 := pub != nil && pub.V2ChatOrigin != "" && strings.EqualFold("https://"+req.Host, pub.V2ChatOrigin)
+	if v2 {
+		data.Website, data.Forum, data.Rocket = pub.V2WWWOrigin, pub.V2ForumOrigin, pub.V2RocketOrigin
+	} else if pub != nil {
 		data.Rocket = pub.RocketOrigin
 	}
 	canonical := publicPrefix
@@ -327,6 +346,13 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 	if !signedIn {
 		data.Native = ""
 		data.SignIn = "/sso/signin?return=" + url.QueryEscape(pageLink(canonical, current))
+		if v2 {
+			ret := pub.V2ChatOrigin + canonical
+			if req.URL.RawQuery != "" {
+				ret += "?" + req.URL.RawQuery
+			}
+			data.SignIn = pub.V2AuthOrigin + "/sso/signin?return=" + url.QueryEscape(ret)
+		}
 	}
 	var buf bytes.Buffer
 	if err := view.Execute(&buf, data); err != nil {
