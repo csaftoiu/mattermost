@@ -29,9 +29,9 @@ const (
 	returnCookie = "osai_return"
 	// set by the chat web app on native "Log out"; the next page load runs the sign-out trip
 	signoutCookie = "osai_signout"
-	chainedKey   = "chained:"
-	chainedTTL   = 30 * 24 * 3600
-	maxReturnLen = 2048
+	chainedKey    = "chained:"
+	chainedTTL    = 30 * 24 * 3600
+	maxReturnLen  = 2048
 )
 
 type configuration struct {
@@ -40,6 +40,11 @@ type configuration struct {
 	RocketOrigin     string // empty until Rocket.Chat joins the sign-in trip
 	ProfileClientIDs string
 	TeamName         string
+	LegacyChatOrigin string
+	V2ChatOrigin     string
+	V2ForumOrigin    string
+	V2WWWOrigin      string
+	V2RocketOrigin   string
 }
 
 type Plugin struct {
@@ -57,6 +62,9 @@ func (p *Plugin) OnConfigurationChange() error {
 		if o == "" {
 			return fmt.Errorf("invalid origin %q", o)
 		}
+	}
+	if err := cfg.validateV2(); err != nil {
+		return err
 	}
 	p.mu.Lock()
 	p.cfg = cfg
@@ -80,7 +88,11 @@ func canonicalOrigin(raw string) string {
 }
 
 func (p *Plugin) chatOrigin() string {
-	o := canonicalOrigin(*p.API.GetConfig().ServiceSettings.SiteURL)
+	o := canonicalOrigin(p.config().LegacyChatOrigin)
+	if o != "" {
+		return o
+	}
+	o = canonicalOrigin(*p.API.GetConfig().ServiceSettings.SiteURL)
 	if o == "" {
 		panic("SiteURL must be an https origin")
 	}
@@ -145,6 +157,9 @@ func noStore(w http.ResponseWriter) {
 
 func (p *Plugin) ServeHTTP(c *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	userID := r.Header.Get("Mattermost-User-Id")
+	if p.serveV2(c, w, r, userID) {
+		return
+	}
 	switch r.URL.Path {
 	case "/signin":
 		p.startSignin(c, w, r, userID, "/login")
@@ -328,10 +343,14 @@ func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
 var accountPage = template.Must(template.ParseFS(assets, "assets/account.html"))
 
 func (p *Plugin) account(w http.ResponseWriter, r *http.Request, userID string) {
+	cfg := p.config()
+	p.renderAccount(w, r, userID, p.chatOrigin(), pluginBase, cfg.ForumOrigin, cfg.WWWOrigin, cfg.RocketOrigin)
+}
+
+func (p *Plugin) renderAccount(w http.ResponseWriter, r *http.Request, userID, chat, routeBase, forum, www, rocket string) {
 	noStore(w)
-	chat := p.chatOrigin()
 	if userID == "" {
-		http.Redirect(w, r, chat+pluginBase+"/signin?return="+url.QueryEscape(chat+pluginBase+"/account"), http.StatusFound)
+		http.Redirect(w, r, chat+routeBase+"/signin?return="+url.QueryEscape(chat+routeBase+"/account"), http.StatusFound)
 		return
 	}
 	u, appErr := p.API.GetUser(userID)
@@ -343,8 +362,8 @@ func (p *Plugin) account(w http.ResponseWriter, r *http.Request, userID string) 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = accountPage.Execute(w, map[string]string{
 		"Username": u.Username, "DisplayName": DisplayName(u), "Nickname": u.Nickname,
-		"Chat": chat, "Forum": canonicalOrigin(cfg.ForumOrigin), "WWW": canonicalOrigin(cfg.WWWOrigin),
-		"Rocket": canonicalOrigin(cfg.RocketOrigin), "Team": cfg.TeamName, "Base": pluginBase,
+		"Chat": chat, "Forum": canonicalOrigin(forum), "WWW": canonicalOrigin(www),
+		"Rocket": canonicalOrigin(rocket), "Team": cfg.TeamName, "Base": pluginBase, "AuthBase": routeBase,
 	})
 }
 

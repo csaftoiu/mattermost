@@ -81,3 +81,44 @@ a private channel or a 0600 file on a shared host; never in git, issues, chat, U
 Settings: OSAI_CHAT_URL (CHAT), OSAI_CHAT_BACKEND_URL (CHAT_BACKEND), OSAI_FORUM_URL, OSAI_WWW_URL,
 OSAI_ROCKET_URL (only once Rocket.Chat is in the trip), OSAI_ADMIN_MM_ID (the one Mattermost user id that
 gets admin on the site; omit if the site grants no admin through sign-in).
+
+## 7. Shared authentication on osaid.io (v2)
+
+The new browser entry points are `https://auth.osaid.io/sso/signin`,
+`/sso/signup`, `/sso/signout` and `/sso/account`. The auth host redirects
+these exact paths to the corresponding `https://mm.osaid.io/sso/v2/<action>`;
+its root opens the shared account. Mattermost owns the only provider session.
+Its native browser sign-in, signup and sign-out hooks use v2 on the new host.
+
+The plugin sends one top-level request at a time to
+`https://forum.osaid.io`, `https://osaid.io`, and `https://chat.osaid.io`,
+in that order. On each host it calls `/auth/osai/login` or
+`/auth/osai/logout`. The app uses the exact supplied short continuation on
+`https://mm.osaid.io/sso/v2/next` after completing its local operation.
+The provider's encrypted, host-only continuation cookie expires after
+ten minutes. The exact final return URL stays in that cookie, including
+its original path, query and fragment. Mattermost authorizes users at
+`/oauth/authorize` and serves the existing OAuth token and profile APIs.
+Each new app uses its own exact registered callback. Rocket's native callback
+is `https://chat.osaid.io/_oauth/osai`.
+
+Configure `LegacyChatOrigin` explicitly before changing Mattermost's
+canonical `SiteURL`. Keep the old vhosts, callbacks, and host-only sessions.
+Configure both provider hosts as exact WebSocket origins by setting
+`AllowCorsFrom` to the other host; Mattermost includes the canonical
+`SiteURL` in its WebSocket allowlist. Verify both logins and WebSockets with
+the same preserved Host and HTTPS forwarding that production will use.
+
+Install the plugin with all four `V2*Origin` values empty until each new
+app completes sign-in and server-side sign-out in a private bench. Install
+each dedicated OAuth client and add the needed client IDs to the profile
+allowlist before publishing the shared auth routes. Enable all four v2
+origins together with `LegacyChatOrigin`, then admit traffic. If a
+dependency fails during rollout, close public auth ingress and clear the four
+v2 settings together; leave the legacy provider and registrations in service.
+
+At the single-Rocket canonical cutover, remove only `RocketOrigin` from the
+legacy trip. Old shared logout continues to cover old Mattermost, Forum and
+Website. V2 logout covers all four new sites. Public old Rocket links may
+redirect to the new host; never redirect an in-flight legacy OAuth callback
+or forward its code or state.
