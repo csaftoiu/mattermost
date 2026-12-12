@@ -35,9 +35,10 @@ def podman(*args, **kw):
 
 def plugin_config(values):
     patch = json.dumps({"PluginSettings": {"Plugins": {"org.osaidefense.sso": values}}})
-    podman("exec", "-i", CONTAINER, "sh", "-c",
-           "cat > /tmp/osai-patch.json && mmctl --local config patch /tmp/osai-patch.json && rm /tmp/osai-patch.json",
-           input=patch)
+    staged = "/var/lib/osaichat/osai-patch.json"  # the image has no shell, so stage on the host
+    subprocess.run(["sudo", "install", "-o", "osaichat", "-m", "0644", "/dev/stdin", staged], input=patch, text=True, check=True)
+    podman("cp", staged, f"{CONTAINER}:/tmp/osai-patch.json")
+    mmctl("config", "patch", "/tmp/osai-patch.json")
 
 
 def mmctl(*args):
