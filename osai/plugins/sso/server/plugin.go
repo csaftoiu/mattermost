@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ const (
 type configuration struct {
 	ForumOrigin      string
 	WWWOrigin        string
+	RocketOrigin     string // empty until Rocket.Chat joins the sign-in trip
 	ProfileClientIDs string
 	TeamName         string
 }
@@ -51,8 +53,8 @@ func (p *Plugin) OnConfigurationChange() error {
 	if err := p.API.LoadPluginConfiguration(cfg); err != nil {
 		return err
 	}
-	for _, o := range []string{cfg.ForumOrigin, cfg.WWWOrigin} {
-		if canonicalOrigin(o) == "" {
+	for _, o := range cfg.hops() {
+		if o == "" {
 			return fmt.Errorf("invalid origin %q", o)
 		}
 	}
@@ -106,7 +108,7 @@ func (p *Plugin) safeReturn(raw string) string {
 		return chat + "/"
 	}
 	origin := "https://" + strings.ToLower(u.Host)
-	for _, ok := range []string{chat, canonicalOrigin(cfg.ForumOrigin), canonicalOrigin(cfg.WWWOrigin)} {
+	for _, ok := range append(cfg.hops(), chat) {
 		if origin == ok {
 			return raw
 		}
@@ -114,10 +116,22 @@ func (p *Plugin) safeReturn(raw string) string {
 	return chat + "/"
 }
 
+// chain is the trip FORUM -> WWW [-> ROCKET] -> ret; each hop signs in or out, then follows return.
 func (p *Plugin) chain(step, ret string) string {
-	cfg := p.config()
-	www := canonicalOrigin(cfg.WWWOrigin) + "/auth/osai/" + step + "?return=" + url.QueryEscape(ret)
-	return canonicalOrigin(cfg.ForumOrigin) + "/auth/osai/" + step + "?return=" + url.QueryEscape(www)
+	next := ret
+	for _, o := range slices.Backward(p.config().hops()) {
+		next = o + "/auth/osai/" + step + "?return=" + url.QueryEscape(next)
+	}
+	return next
+}
+
+// hops are the other sites' origins in trip order; Rocket.Chat only once RocketOrigin is set.
+func (c *configuration) hops() []string {
+	h := []string{canonicalOrigin(c.ForumOrigin), canonicalOrigin(c.WWWOrigin)}
+	if c.RocketOrigin != "" {
+		h = append(h, canonicalOrigin(c.RocketOrigin))
+	}
+	return h
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge int, httpOnly bool) {
@@ -330,7 +344,7 @@ func (p *Plugin) account(w http.ResponseWriter, r *http.Request, userID string) 
 	_ = accountPage.Execute(w, map[string]string{
 		"Username": u.Username, "DisplayName": DisplayName(u), "Nickname": u.Nickname,
 		"Chat": chat, "Forum": canonicalOrigin(cfg.ForumOrigin), "WWW": canonicalOrigin(cfg.WWWOrigin),
-		"Team": cfg.TeamName, "Base": pluginBase,
+		"Rocket": canonicalOrigin(cfg.RocketOrigin), "Team": cfg.TeamName, "Base": pluginBase,
 	})
 }
 

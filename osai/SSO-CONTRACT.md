@@ -50,6 +50,16 @@ CHAT/sso/signout?return=R -> revoke chat session + clear chat cookies -> 302
 FORUM/auth/osai/logout?return=enc(WWW/auth/osai/logout?return=enc(R)) -> WWW -> R.
 Native chat "Log out" runs the same trip (chat plugin).
 
+## 4a. Rocket.Chat (fourth site, off until ready)
+While the chat plugin setting RocketOrigin is empty, sections 2 and 4 are exactly as written.
+Once it is set (https://osai-defense-rocket.zapto.org), ROCKET is a valid return target and the
+last hop of both trips: ... -> WWW/auth/osai/<step>?return=enc(ROCKET/auth/osai/<step>?return=enc(R)) -> R.
+ROCKET must then serve /auth/osai/login and /auth/osai/logout as in section 3, and must not keep the
+Mattermost access token (it is a full chat session): revoke it right after /users/me.
+Set RocketOrigin only together with OSAI_ROCKET_URL on the forum and website, and the
+"Mattermost" + "Rocket.Chat" nav labels on every site, in one coordinated change.
+Trusted client: OSAI_WITH_ROCKET=1 osai/deploy/provision.py ... (callback ROCKET/_oauth/osai, rocket.env).
+
 ## 5. Profile sync (pull, every 60 s, plus on every login)
 GET CHAT/sso/api/v1/profiles?since=<cursor>   (cursor 0 the first time)
   Authorization: Basic base64(client_id:client_secret)

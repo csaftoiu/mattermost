@@ -42,6 +42,16 @@ func TestSafeReturn(t *testing.T) {
 		"https://forum.example:18443/auth/osai/login?return=https%3A%2F%2Fwww.example%3A18443%2Fauth%2Fosai%2Flogin%3Freturn%3Dhttps%253A%252F%252Fforum.example%253A18443%252Fa%253Fb%253Dc"; got != want {
 		t.Errorf("chain = %q, want %q", got, want)
 	}
+
+	// Rocket.Chat joins: allowed as a return target and appended as the last hop.
+	p.cfg.RocketOrigin = "https://rocket.example:18443"
+	if got := p.safeReturn("https://rocket.example:18443/home"); got != "https://rocket.example:18443/home" {
+		t.Errorf("rocket return = %q", got)
+	}
+	if got, want := p.chain("logout", "/x"),
+		"https://forum.example:18443/auth/osai/logout?return=https%3A%2F%2Fwww.example%3A18443%2Fauth%2Fosai%2Flogout%3Freturn%3Dhttps%253A%252F%252Frocket.example%253A18443%252Fauth%252Fosai%252Flogout%253Freturn%253D%25252Fx"; got != want {
+		t.Errorf("rocket chain = %q, want %q", got, want)
+	}
 }
 
 func TestDisplayName(t *testing.T) {

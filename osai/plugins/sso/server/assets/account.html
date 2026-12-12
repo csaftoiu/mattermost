@@ -13,7 +13,8 @@
   <nav aria-label="OSAI Defense sites">
     <a href="{{.WWW}}/">Website</a>
     <a href="{{.Forum}}/">Forum &amp; Wiki</a>
-    <a href="{{.Chat}}/">Chat</a>
+    {{if .Rocket}}<a href="{{.Chat}}/">Mattermost</a>
+    <a href="{{.Rocket}}/">Rocket.Chat</a>{{else}}<a href="{{.Chat}}/">Chat</a>{{end}}
   </nav>
 </header>
 <main class="osai-card">
