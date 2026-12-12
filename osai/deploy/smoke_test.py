@@ -6,7 +6,7 @@
 Uses the ordinary test account and the forum client; prints no secrets. Leaves the test
 account's nickname as it found it.
 """
-import base64, hashlib, json, secrets, sys, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, json, os, secrets, sys, urllib.error, urllib.parse, urllib.request
 
 ENV = sys.argv[1]
 OUT = "/home/ds/osai-sso" + ("/bench" if ENV == "bench" else "")
@@ -20,6 +20,14 @@ def env(path):
 T, F = env(f"{OUT}/test-account.env"), env(f"{OUT}/forum.env")
 B, CHAT, FORUM, WWW = F["OSAI_CHAT_BACKEND_URL"], F["OSAI_CHAT_URL"], F["OSAI_FORUM_URL"], F["OSAI_WWW_URL"]
 P = "/plugins/org.osaidefense.sso"
+# Set OSAI_ROCKET_URL when Rocket.Chat is switched on (OSAI_ROCKET_LIVE=1 at provisioning).
+HOPS = [FORUM, WWW] + ([os.environ["OSAI_ROCKET_URL"]] if os.environ.get("OSAI_ROCKET_URL") else [])
+
+
+def trip(step, ret):
+    for origin in reversed(HOPS):
+        ret = origin + f"/auth/osai/{step}?return=" + urllib.parse.quote(ret, safe="")
+    return ret
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -98,10 +106,9 @@ check("foreign redirect_uri refused", s >= 400 or not h.get("Location", "").star
 # Plugin: sign-in trip start, return-URL checks.
 deep = FORUM + "/posts/abc?x=1"
 s, h, _ = call("GET", P + "/signin?return=" + urllib.parse.quote(deep, safe=""), headers=cookie)
-want = FORUM + "/auth/osai/login?return=" + urllib.parse.quote(WWW + "/auth/osai/login?return=" + urllib.parse.quote(deep, safe=""), safe="")
-check("signed-in signin goes CHAT -> FORUM -> WWW -> deep link", s == 302 and h["Location"] == want)
+check("signed-in signin goes CHAT -> FORUM -> WWW [-> ROCKET] -> deep link", s == 302 and h["Location"] == trip("login", deep))
 s, h, _ = call("GET", P + "/signin?return=" + urllib.parse.quote("https://evil.example/", safe=""), headers=cookie)
-check("foreign return falls back to chat home", urllib.parse.quote(urllib.parse.quote(CHAT + "/", safe=""), safe="") in h["Location"])
+check("foreign return falls back to chat home", s == 302 and h["Location"] == trip("login", CHAT + "/"))
 s, h, _ = call("GET", P + "/signin?return=" + urllib.parse.quote(deep, safe=""))
 check("signed-out signin shows native login and remembers return",
       s == 302 and h["Location"] == CHAT + "/login" and any(c.startswith("osai_return=") and "HttpOnly" in c and "Secure" in c for c in h.get_all("Set-Cookie")))
@@ -128,8 +135,7 @@ call("POST", P + "/api/v1/nickname", {"nickname": "" if old == T["OSAI_USERNAME"
 
 # Sign-out trip.
 s, h, _ = call("GET", P + "/signout?return=" + urllib.parse.quote(WWW + "/", safe=""), headers=cookie)
-want = FORUM + "/auth/osai/logout?return=" + urllib.parse.quote(WWW + "/auth/osai/logout?return=" + urllib.parse.quote(WWW + "/", safe=""), safe="")
-check("signout goes CHAT -> FORUM -> WWW -> return", s == 302 and h["Location"] == want)
+check("signout goes CHAT -> FORUM -> WWW [-> ROCKET] -> return", s == 302 and h["Location"] == trip("logout", WWW + "/"))
 s, _, _ = call("GET", "/api/v4/users/me", headers=xhr)
 check("chat session revoked by signout", s == 401)
 s, h, css = call("GET", P + "/theme.css")
