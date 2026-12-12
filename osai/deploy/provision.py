@@ -66,7 +66,7 @@ def write_env(path, values):
 def ensure_user(username, nickname, email, cred_file, system_admin):
     """Create via the public signup API (password never on a command line); keep creds in a 0600 file."""
     creds = read_env(cred_file)
-    found = [u for u in json.loads(mmctl("user", "list", "--all") or "[]") if u.get("username") == username]
+    found = [u for u in json.loads(mmctl("user", "list", "--all") or "null") or [] if u.get("username") == username]
     if not found:
         password = secrets.token_urlsafe(18) + "aA1!"
         status, _, user = api("POST", "/api/v4/users", {"username": username, "email": email,
@@ -120,7 +120,7 @@ def main():
         mmctl("plugin", "enable", plugin_id)
         print("plugin enabled:", plugin_id)
 
-    teams = json.loads(mmctl("team", "list") or "[]")
+    teams = json.loads(mmctl("team", "list") or "null") or []
     if not any(t.get("name") == "osai" for t in teams):
         mmctl("team", "create", "--name", "osai", "--display-name", "OSAI Defense")
     mmctl("team", "modify", "osai", "--public")
