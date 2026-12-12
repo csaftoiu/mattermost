@@ -21,12 +21,13 @@ body, .app__body, #root { font-family: var(--osai-sans) !important; }
 .header-footer-route, .header-footer-route-container { background: var(--osai-ivory) !important; }
 .hfroute-header { background: var(--osai-navy-900) !important; min-height: 64px; }
 .hfroute-header .header-logo-link, .hfroute-header .header-logo-link * { color: var(--osai-ivory) !important; fill: var(--osai-ivory) !important; }
-.hfroute-header .header-logo-link svg, .hfroute-header .freeBadge { display: none !important; }
+.hfroute-header .freeBadge { display: none !important; }
 .hfroute-header .header-logo-link::before {
   content: ''; display: inline-block; width: 28px; height: 28px; margin-right: 10px; vertical-align: middle;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%230a1730'/%3E%3Cpath d='M20 7a13 13 0 1 1-11.2 6.5' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='8.8' cy='13.5' r='2.8' fill='%235b8cff'/%3E%3Ccircle cx='20' cy='20' r='3.6' fill='%23fff'/%3E%3C/svg%3E") no-repeat center / contain;
 }
-.hfroute-header .header-logo-link::after { content: 'OSAI Defense'; font-family: var(--osai-serif); font-weight: 700; font-size: 20px; vertical-align: middle; }
+.hfroute-header .header-logo-link:has(svg) { display: none !important; }
+.hfroute-header .header-logo-link { font-family: var(--osai-serif) !important; font-weight: 700; font-size: 20px; }
 .hfroute-header .header-back-button { color: var(--osai-ivory) !important; }
 .login-body-message-title, .signup-body-message-title, .login-body-card-title, .signup-body-card-title {
   font-family: var(--osai-serif) !important; color: var(--osai-navy-900) !important; letter-spacing: -0.015em; }

@@ -34,8 +34,8 @@ def podman(*args, **kw):
     return r.stdout
 
 
-def plugin_config(values):
-    patch = json.dumps({"PluginSettings": {"Plugins": {"org.osaidefense.sso": values}}})
+def plugin_config(plugins):
+    patch = json.dumps({"PluginSettings": {"Plugins": plugins}})
     staged = "/var/lib/osaichat/osai-patch.json"  # the image has no shell, so stage on the host
     subprocess.run(["sudo", "install", "-o", "osaichat", "-m", "0644", "/dev/stdin", staged], input=patch, text=True, check=True)
     podman("cp", staged, f"{CONTAINER}:/tmp/osai-patch.json")
@@ -161,7 +161,10 @@ def main():
                ensure_client(token, "OSAI Website", WWW, f"{OUT}/www.env", admin_id)]
     finally:
         api("POST", "/api/v4/users/logout", {}, token=token)
-    plugin_config({"forumorigin": FORUM, "wwworigin": WWW, "teamname": "osai", "profileclientids": ",".join(ids)})
+    plugin_config({
+        "org.osaidefense.sso": {"forumorigin": FORUM, "wwworigin": WWW, "teamname": "osai", "profileclientids": ",".join(ids)},
+        "org.osaidefense.public-reader": {"teamname": "osai"},
+    })
     print(f"provisioned {ENV}: admin id {admin_id}, test id {test_id}, env files in {OUT}/")
 
 
