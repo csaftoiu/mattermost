@@ -44,7 +44,8 @@
       </a>
       <a href="https://osai-defense.zapto.org">Website</a>
       <a href="https://osai-defenders.zapto.org">Forum &amp; Wiki</a>
-      <a href="/public/" aria-current="true">Chat</a>
+      {{if .Rocket}}<a href="/public/" aria-current="true">Mattermost</a>
+      <a href="{{.Rocket}}/">Rocket.Chat</a>{{else}}<a href="/public/" aria-current="true">Chat</a>{{end}}
       {{if .Native}}<a class="sign-in" href="{{.Native}}">Open in chat</a>{{else}}<a class="sign-in" href="{{.SignIn}}">Sign in</a>{{end}}
     </nav>
   </header>

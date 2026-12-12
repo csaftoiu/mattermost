@@ -59,6 +59,8 @@ Mattermost access token (it is a full chat session): revoke it right after /user
 Set RocketOrigin only together with OSAI_ROCKET_URL on the forum and website, and the
 "Mattermost" + "Rocket.Chat" nav labels on every site, in one coordinated change.
 Trusted client: OSAI_WITH_ROCKET=1 osai/deploy/provision.py ... (callback ROCKET/_oauth/osai, rocket.env).
+Switch on: OSAI_WITH_ROCKET=1 OSAI_ROCKET_LIVE=1 osai/deploy/provision.py ... sets RocketOrigin on the
+sign-in plugin (trip + account-page nav, reached from chat's main menu) and the public reader (nav).
 
 ## 5. Profile sync (pull, every 60 s, plus on every login)
 GET CHAT/sso/api/v1/profiles?since=<cursor>   (cursor 0 the first time)

@@ -165,10 +165,15 @@ def main():
             ids.append(ensure_client(token, "OSAI Rocket.Chat", ROCKET, f"{OUT}/rocket.env", admin_id, "/_oauth/osai"))
     finally:
         api("POST", "/api/v4/users/logout", {}, token=token)
+    # Rocket.Chat joins the sign-in trip and the nav only with OSAI_ROCKET_LIVE=1 (all four sites switch together).
+    want_live = os.environ.get("OSAI_ROCKET_LIVE") == "1"
+    assert ROCKET or not want_live, "OSAI_ROCKET_LIVE=1 needs OSAI_WITH_ROCKET=1"
+    live = ROCKET if want_live else ""
     plugin_config({
-        "org.osaidefense.sso": {"forumorigin": FORUM, "wwworigin": WWW, "teamname": "osai", "profileclientids": ",".join(ids)},
-        "org.osaidefense.public-reader": {"teamname": "osai"},
+        "org.osaidefense.sso": {"forumorigin": FORUM, "wwworigin": WWW, "rocketorigin": live, "teamname": "osai", "profileclientids": ",".join(ids)},
+        "org.osaidefense.public-reader": {"teamname": "osai", "rocketorigin": live},
     })
+    print("Rocket.Chat in trip and nav:", live or "no")
     print(f"provisioned {ENV}: admin id {admin_id}, test id {test_id}, env files in {OUT}/")
 
 

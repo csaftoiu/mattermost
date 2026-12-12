@@ -126,6 +126,11 @@ func TestPublicReader(t *testing.T) {
 		strings.Contains(signedIn.Body.String(), "/sso/signin") {
 		t.Error("signed-in reader did not link to the native thread")
 	}
+	four := httptest.NewRecorder()
+	serve(f, &settings{TeamName: "osai", RocketOrigin: "https://rocket.example"}, slots, false, four, httptest.NewRequest(http.MethodGet, "/", nil))
+	if b := four.Body.String(); !strings.Contains(b, ">Mattermost</a>") || !strings.Contains(b, `href="https://rocket.example/">Rocket.Chat`) {
+		t.Error("four-site nav missing")
+	}
 	f.closeDuringRead = true
 	w := httptest.NewRecorder()
 	serve(f, published, slots, false, w, httptest.NewRequest(http.MethodGet, file, nil))

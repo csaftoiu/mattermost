@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"fmt"
 	"html/template"
 	"mime"
 	"net/http"
@@ -32,7 +33,8 @@ var view = template.Must(template.New("reader").Parse(pageHTML))
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 type settings struct {
-	TeamName string
+	TeamName     string
+	RocketOrigin string // empty: nav shows one "Chat"; set: "Mattermost" + "Rocket.Chat"
 }
 
 type readerAPI interface {
@@ -60,6 +62,13 @@ func (r *Reader) OnConfigurationChange() error {
 		return err
 	}
 	cfg.TeamName = strings.TrimSpace(cfg.TeamName)
+	if cfg.RocketOrigin != "" {
+		u, err := url.Parse(cfg.RocketOrigin)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			r.published.Store(nil)
+			return fmt.Errorf("invalid RocketOrigin %q", cfg.RocketOrigin)
+		}
+	}
 	r.published.Store(&cfg)
 	return nil
 }
@@ -136,6 +145,7 @@ type postView struct {
 }
 type page struct {
 	Title, ChannelURL, SignIn, Native, Previous, Next string
+	Rocket                                            string
 	Index                                             bool
 	Channels                                          []link
 	Posts                                             []postView
@@ -191,6 +201,9 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 	path := strings.TrimPrefix(req.URL.Path, "/")
 	parts := strings.Split(path, "/")
 	data := page{Title: "Public Chat"}
+	if pub != nil {
+		data.Rocket = pub.RocketOrigin
+	}
 	canonical := publicPrefix
 	if path == "" {
 		data.Index = true
