@@ -59,7 +59,8 @@ def check(name, cond):
 
 
 # Browser-like chat session for the test account.
-s, h, me = call("POST", "/api/v4/users/login", {"login_id": T["OSAI_USERNAME"], "password": T["OSAI_PASSWORD"]})
+s, h, me = call("POST", "/api/v4/users/login", {"login_id": T["OSAI_USERNAME"], "password": T["OSAI_PASSWORD"]},
+                headers={"X-Requested-With": "XMLHttpRequest"})  # makes Mattermost set browser cookies
 check("test account logs in", s == 200)
 tok = h["Token"]
 csrf = [c.split("=", 1)[1].split(";")[0] for c in h.get_all("Set-Cookie") if c.startswith("MMCSRF=")][0]
