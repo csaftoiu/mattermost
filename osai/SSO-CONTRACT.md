@@ -38,7 +38,7 @@ GET /auth/osai/callback?code&state
   GET  CHAT/api/v4/users/me      Authorization: Bearer <access_token>
   POST CHAT/api/v4/users/logout  Authorization: Bearer <access_token>   (revokes it; then forget both tokens)
   reject if delete_at != 0.
-  mm_user_id = id; username = username; display_name = trim(nickname) or username if empty.
+  mm_user_id = id; username = username; display_name = trim(nickname), or username if that is empty (chat hides full names, so it shows the same).
   upsert local user BY mm_user_id; overwrite local username + display name with these.
   admin iff mm_user_id == OSAI_ADMIN_MM_ID (env). No other admin path via SSO.
   set your own session cookie; 302 R. On any error: 302 R signed-out (no loop), log reason without secrets.

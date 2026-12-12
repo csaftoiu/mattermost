@@ -104,7 +104,8 @@ def ensure_client(token, name, origin, env_file, admin_id):
             "callback_urls": [origin + "/auth/osai/callback"], "is_trusted": True}, token=token)
         assert status == 201 and app.get("is_trusted"), f"create {name} HTTP {status}"
         have = {"OSAI_SSO_CLIENT_ID": app["id"], "OSAI_SSO_CLIENT_SECRET": app["client_secret"]}
-    have.update({"OSAI_ADMIN_MM_ID": admin_id, "OSAI_CHAT_URL": CHAT, "OSAI_CHAT_BACKEND_URL": BACKEND})
+    have.update({"OSAI_ADMIN_MM_ID": admin_id, "OSAI_CHAT_URL": CHAT, "OSAI_CHAT_BACKEND_URL": BACKEND,
+                 "OSAI_FORUM_URL": FORUM, "OSAI_WWW_URL": WWW})
     write_env(env_file, have)
     return have["OSAI_SSO_CLIENT_ID"]
 

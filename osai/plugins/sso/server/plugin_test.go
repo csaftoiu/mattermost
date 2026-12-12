@@ -45,7 +45,7 @@ func TestSafeReturn(t *testing.T) {
 
 func TestDisplayName(t *testing.T) {
 	for _, c := range []struct{ nick, first, last, want string }{
-		{" Nick ", "A", "B", "Nick"}, {"", "Ada", "Lovelace", "Ada Lovelace"}, {"", "", "", "ada"},
+		{" Nick ", "A", "B", "Nick"}, {"", "Ada", "Lovelace", "ada"}, {" ", "", "", "ada"},
 	} {
 		if got := DisplayName(&model.User{Username: "ada", Nickname: c.nick, FirstName: c.first, LastName: c.last}); got != c.want {
 			t.Errorf("DisplayName = %q, want %q", got, c.want)

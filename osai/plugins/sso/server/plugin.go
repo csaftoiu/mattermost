@@ -241,12 +241,10 @@ func (p *Plugin) status(c *plugin.Context, w http.ResponseWriter, userID string)
 	writeJSON(w, map[string]bool{"chain": v == nil})
 }
 
-// DisplayName is the one name all three sites show (chat's nickname_full_name rule).
+// DisplayName is the one name all three sites show: nickname, else username.
+// Chat matches it because full names are hidden (PrivacySettings.ShowFullName=false).
 func DisplayName(u *model.User) string {
 	if n := strings.TrimSpace(u.Nickname); n != "" {
-		return n
-	}
-	if n := strings.TrimSpace(u.FirstName + " " + u.LastName); n != "" {
 		return n
 	}
 	return u.Username

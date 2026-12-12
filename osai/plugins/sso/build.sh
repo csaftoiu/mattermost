@@ -4,7 +4,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 engine=$(command -v podman || command -v docker)
 version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$here/plugin.json")
-image=docker.io/library/golang:1.26.0-bookworm
+image=docker.io/library/golang:1.26.12-bookworm
 rm -rf "$here/dist" && mkdir -p "$here/dist/stage/org.osaidefense.sso/server/dist" "$here/dist/stage/org.osaidefense.sso/webapp"
 "$engine" run --rm -v "$here/server:/src:Z" -v "$here/dist:/out:Z" -w /src \
   -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 -e GOFLAGS=-trimpath "$image" \
