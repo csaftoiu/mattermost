@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Provision an installed OSAI chat stack (idempotent). Run as ds on mgmweb after install.sh:
+
+    osai/deploy/provision.py bench|prod path/to/org.osaidefense.sso-X.tar.gz [reader-plugin.tar.gz ...]
+
+Does, in order, before any public traffic is routed:
+  plugins installed + enabled + configured; team "osai"; admin "claudiu" (system admin);
+  ordinary test account "osai-test"; trusted OAuth clients for forum and website;
+  private 0600 env files under /home/ds/osai-sso[/bench]/. Never prints a secret.
+"""
+import json, os, secrets, subprocess, sys, urllib.error, urllib.request
+
+ENV = sys.argv[1]
+PLUGINS = sys.argv[2:]
+assert ENV in ("bench", "prod") and PLUGINS, __doc__
+PORT = {"bench": 18872, "prod": 8872}[ENV]
+SUFFIX = {"bench": ":18443", "prod": ""}[ENV]
+CHAT = "https://osai-defense-chat.zapto.org" + SUFFIX
+FORUM = "https://osai-defenders.zapto.org" + SUFFIX
+WWW = "https://osai-defense.zapto.org" + SUFFIX
+BACKEND = f"http://127.0.0.1:{PORT}"
+OUT = "/home/ds/osai-sso" + ("/bench" if ENV == "bench" else "")
+CONTAINER = f"osaichat-{ENV}-app"
+UID = subprocess.check_output(["id", "-u", "osaichat"], text=True).strip()
+os.chdir("/")
+
+
+def podman(*args, **kw):
+    return subprocess.run(["sudo", "-u", "osaichat", f"XDG_RUNTIME_DIR=/run/user/{UID}", "podman", *args],
+                          check=True, text=True, capture_output=True, **kw).stdout
+
+
+def mmctl(*args):
+    return podman("exec", CONTAINER, "mmctl", "--local", "--json", *args)
+
+
+def api(method, path, body=None, token=None):
+    req = urllib.request.Request(BACKEND + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest"})
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.headers, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, json.loads(e.read() or b"null")
+
+
+def read_env(path):
+    try:
+        with open(path) as f:
+            return dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
+    except FileNotFoundError:
+        return {}
+
+
+def write_env(path, values):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.writelines(f"{k}={v}\n" for k, v in values.items())
+    os.replace(path + ".tmp", path)
+
+
+def ensure_user(username, nickname, email, cred_file, system_admin):
+    """Create via the public signup API (password never on a command line); keep creds in a 0600 file."""
+    creds = read_env(cred_file)
+    found = [u for u in json.loads(mmctl("user", "list", "--all") or "[]") if u.get("username") == username]
+    if not found:
+        password = secrets.token_urlsafe(18) + "aA1!"
+        status, _, user = api("POST", "/api/v4/users", {"username": username, "email": email,
+                                                         "password": password, "nickname": nickname})
+        assert status == 201, f"create {username}: HTTP {status} {user and user.get('id')}"
+        creds = {"OSAI_USERNAME": username, "OSAI_PASSWORD": password, "OSAI_MM_USER_ID": user["id"]}
+        write_env(cred_file, creds)
+        uid = user["id"]
+    else:
+        uid = found[0]["id"]
+        assert creds.get("OSAI_MM_USER_ID") == uid, f"{username} exists but {cred_file} does not match it"
+    if system_admin:
+        mmctl("roles", "system-admin", username)
+    mmctl("team", "users", "add", "osai", username)
+    return uid, creds
+
+
+def login(creds):
+    status, headers, _ = api("POST", "/api/v4/users/login",
+                             {"login_id": creds["OSAI_USERNAME"], "password": creds["OSAI_PASSWORD"]})
+    assert status == 200, f"admin login HTTP {status}"
+    return headers["Token"]
+
+
+def ensure_client(token, name, origin, env_file, admin_id):
+    have = read_env(env_file)
+    status, _, apps = api("GET", "/api/v4/oauth/apps?per_page=200", token=token)
+    assert status == 200, f"list oauth apps HTTP {status}"
+    app = next((a for a in apps if a["name"] == name), None)
+    if app is None or have.get("OSAI_SSO_CLIENT_ID") != app["id"]:
+        if app is not None:  # secret lost: replace the app rather than guess
+            api("DELETE", f"/api/v4/oauth/apps/{app['id']}", token=token)
+        status, _, app = api("POST", "/api/v4/oauth/apps", {
+            "name": name, "description": f"{name} sign-in", "homepage": origin + "/",
+            "callback_urls": [origin + "/auth/osai/callback"], "is_trusted": True}, token=token)
+        assert status == 201 and app.get("is_trusted"), f"create {name} HTTP {status}"
+        have = {"OSAI_SSO_CLIENT_ID": app["id"], "OSAI_SSO_CLIENT_SECRET": app["client_secret"]}
+    have.update({"OSAI_ADMIN_MM_ID": admin_id, "OSAI_CHAT_URL": CHAT, "OSAI_CHAT_BACKEND_URL": BACKEND})
+    write_env(env_file, have)
+    return have["OSAI_SSO_CLIENT_ID"]
+
+
+def main():
+    for tarball in PLUGINS:
+        dest = "/tmp/" + os.path.basename(tarball)
+        subprocess.run(["sudo", "install", "-o", "osaichat", "-m", "0644", tarball, f"/var/lib/osaichat/{os.path.basename(tarball)}"], check=True)
+        podman("cp", f"/var/lib/osaichat/{os.path.basename(tarball)}", f"{CONTAINER}:{dest}")
+        mmctl("plugin", "add", dest, "--force")
+        plugin_id = os.path.basename(tarball).rsplit("-", 1)[0]
+        mmctl("plugin", "enable", plugin_id)
+        print("plugin enabled:", plugin_id)
+
+    teams = json.loads(mmctl("team", "list") or "[]")
+    if not any(t.get("name") == "osai" for t in teams):
+        mmctl("team", "create", "--name", "osai", "--display-name", "OSAI Defense")
+    mmctl("team", "modify", "osai", "--public")
+
+    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.forumorigin", FORUM)
+    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.wwworigin", WWW)
+    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.teamname", "osai")
+
+    admin_id, admin = ensure_user("claudiu", "Claudiu", "sysadmin@deepersystems.com", f"{OUT}/admin.env", True)
+    test_id, _ = ensure_user("osai-test", "OSAI Test", "osai-test@example.invalid", f"{OUT}/test-account.env", False)
+
+    token = login(admin)
+    try:
+        ids = [ensure_client(token, "OSAI Forum & Wiki", FORUM, f"{OUT}/forum.env", admin_id),
+               ensure_client(token, "OSAI Website", WWW, f"{OUT}/www.env", admin_id)]
+    finally:
+        api("POST", "/api/v4/users/logout", {}, token=token)
+    mmctl("config", "set", "PluginSettings.Plugins.org.osaidefense.sso.profileclientids", ",".join(ids))
+    mmctl("plugin", "disable", "org.osaidefense.sso")
+    mmctl("plugin", "enable", "org.osaidefense.sso")
+    print(f"provisioned {ENV}: admin id {admin_id}, test id {test_id}, env files in {OUT}/")
+
+
+main()

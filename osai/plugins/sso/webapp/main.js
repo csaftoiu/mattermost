@@ -1,0 +1,47 @@
+// OSAI Defense sign-in, chat side. Plain script, no build step.
+// 1. After a native chat login or signup, run the sign-in trip once per chat session
+//    so the forum and website are signed in too.
+// 2. A native chat "Log out" runs the sign-out trip so the forum and website sign out too.
+// 3. Adds "Account (all OSAI sites)" to the main menu.
+// Skipped in the desktop app, where links to other hosts open the system browser.
+(function () {
+    var ID = 'org.osaidefense.sso';
+    var BASE = '/plugins/' + ID;
+
+    function inDesktopApp() {
+        return Boolean(window.desktop) || /Mattermost\/|Electron\//.test(navigator.userAgent);
+    }
+
+    function Plugin() {}
+
+    Plugin.prototype.initialize = function (registry) {
+        registry.registerMainMenuAction('Account (all OSAI sites)', function () {
+            window.location.assign(BASE + '/account');
+        });
+        if (inDesktopApp()) {
+            return;
+        }
+
+        fetch(BASE + '/api/v1/status', {credentials: 'same-origin'}).
+            then(function (r) { return r.ok ? r.json() : null; }).
+            then(function (d) {
+                if (d && d.chain) {
+                    window.location.assign(BASE + '/continue?return=' + encodeURIComponent(window.location.href));
+                }
+            }).
+            catch(function () { /* chat keeps working; the trip runs on the next login */ });
+
+        var leaving = false;
+        registry.registerReducer(function (state, action) {
+            if (!leaving && action && action.type === 'LOGOUT_SUCCESS') {
+                leaving = true;
+                setTimeout(function () {
+                    window.location.assign(BASE + '/signout?return=' + encodeURIComponent(window.location.origin + '/'));
+                }, 0);
+            }
+            return state || {};
+        });
+    };
+
+    window.registerPlugin(ID, new Plugin());
+}());

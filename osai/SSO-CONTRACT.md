@@ -1,0 +1,63 @@
+# OSAI single sign-on contract (v1, owner s4645)
+
+Hosts: CHAT=https://osai-defense-chat.zapto.org  FORUM=https://osai-defenders.zapto.org  WWW=https://osai-defense.zapto.org
+Mattermost Team 11.7.16 (stock) on 127.0.0.1:8872 is the only identity provider and the only place to sign up.
+Identity key everywhere = Mattermost user id (26 chars, immutable). Never key or bind on email.
+
+## 0. Rules for every site
+- Anonymous reading never redirects. Sign-in only on an explicit click.
+- Return-URL check (each hop, each site): absolute URL, scheme https, host exactly one of the three
+  (lowercase, no port, no userinfo), no control chars/backslashes, <= 2048 chars. Otherwise use your own "/".
+- All cookies host-only (no Domain attribute), Secure, HttpOnly, SameSite=Lax.
+- Never log tokens, codes, secrets or cookies.
+
+## 1. Links every site renders
+- Sign in:        CHAT/sso/signin?return=<urlencoded current page>
+- Create account: CHAT/sso/signup?return=<urlencoded current page>
+- Sign out:       CHAT/sso/signout?return=<urlencoded current page>
+- Account/profile: CHAT/sso/account   (opens Mattermost profile settings; names change there only)
+
+## 2. Sign-in trip (one top-level trip)
+CHAT/sso/signin -> (Mattermost login or signup if no chat session) -> 302
+FORUM/auth/osai/login?return=enc(WWW/auth/osai/login?return=enc(<original>)) -> FORUM OAuth -> 302
+WWW/auth/osai/login?return=enc(<original>) -> WWW OAuth -> 302 <original>.
+Native chat login/signup on CHAT runs the same trip once per chat session (chat plugin triggers it;
+skipped in the desktop/mobile apps).
+
+## 3. Endpoints FORUM and WWW implement (server side, confidential client)
+GET /auth/osai/login?return=R
+  validate R; state=32 random bytes b64url; PKCE verifier (43-128 chars), challenge=S256;
+  keep {state, verifier, R} server-side or in an encrypted/signed cookie (host-only, Path=/auth/osai, Max-Age=600);
+  302 CHAT/oauth/authorize?response_type=code&client_id=<ID>&redirect_uri=<enc(SITE/auth/osai/callback)>
+      &state=<state>&code_challenge=<challenge>&code_challenge_method=S256
+  (Trusted client: no consent screen; with a chat session it returns at once.)
+GET /auth/osai/callback?code&state
+  constant-time state check;
+  POST CHAT/oauth/access_token  (application/x-www-form-urlencoded)
+      grant_type=authorization_code&code&redirect_uri&client_id&client_secret&code_verifier
+  GET  CHAT/api/v4/users/me      Authorization: Bearer <access_token>
+  POST CHAT/api/v4/users/logout  Authorization: Bearer <access_token>   (revokes it; then forget both tokens)
+  reject if delete_at != 0.
+  mm_user_id = id; username = username; display_name = trim(nickname) or username if empty.
+  upsert local user BY mm_user_id; overwrite local username + display name with these.
+  admin iff mm_user_id == OSAI_ADMIN_MM_ID (env). No other admin path via SSO.
+  set your own session cookie; 302 R. On any error: 302 R signed-out (no loop), log reason without secrets.
+GET /auth/osai/logout?return=R
+  clear your session; 302 R (validated).
+
+## 4. Sign-out trip
+CHAT/sso/signout?return=R -> revoke chat session + clear chat cookies -> 302
+FORUM/auth/osai/logout?return=enc(WWW/auth/osai/logout?return=enc(R)) -> WWW -> R.
+Native chat "Log out" runs the same trip (chat plugin).
+
+## 5. Profile sync (pull, every 60 s, plus on every login)
+GET CHAT/sso/api/v1/profiles?since=<cursor>   (cursor 0 the first time)
+  Authorization: Basic base64(client_id:client_secret)
+  200 {"cursor": <int ms>, "users": [{"mm_user_id","username","display_name","active": bool}]}
+Apply to users you already know (by mm_user_id); inactive -> end their local sessions; store cursor.
+
+## 6. Credentials
+Private 0600 files on mgmweb (never in git or messages):
+  /home/ds/osai-sso/forum.env   /home/ds/osai-sso/www.env
+  OSAI_SSO_CLIENT_ID, OSAI_SSO_CLIENT_SECRET, OSAI_ADMIN_MM_ID, OSAI_CHAT_URL
+Bench uses /home/ds/osai-sso/bench/{forum,www}.env with the same names.
