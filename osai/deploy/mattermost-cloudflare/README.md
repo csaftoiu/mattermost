@@ -1,6 +1,6 @@
 # Mattermost on Cloudflare
 
-This package runs the pinned Mattermost Team Edition image with the OSAI SSO and public-reader plugins. A single Durable Object named `primary` starts a single basic container. That keeps WebSocket events and presence on one Mattermost process. The instance can stop after six idle hours and starts again on demand. Container replacement can disconnect sockets. Mattermost clients reconnect.
+This package runs the pinned Mattermost Team Edition image with the OSAI SSO and public-reader plugins. A single Durable Object named `primary` starts a single basic container. That keeps WebSocket events and presence on one Mattermost process. The instance can stop after six idle hours and starts again on demand. Container replacement can disconnect sockets. Mattermost clients reconnect. Startup waits up to 75 seconds for the Mattermost ping and both signed plugin routes. Failure returns 503 and logs the pending checks. The Worker forwards each user request at most once.
 
 The Worker is unrouted by default. It accepts the canonical and legacy origins exactly, preserves the request host for Mattermost, and forwards WebSocket upgrades directly. Test both hosts before enabling any routes. The Zapto hostname requires a separate authorized DNS and TLS plan. Keep its original service until this compatibility plan has passed.
 
@@ -23,6 +23,6 @@ Set the Worker secrets `OSAI_MM_CONFIG_JSON` and, if the PostgreSQL provider req
 
 Rehearse the source PostgreSQL 16 restore on a separate PostgreSQL 17 database with the actual managed role. Keep existing application identities, IDs and history through full logical backup and restore, including OAuth registrations, plugin KV state, account credentials and existing sessions. Use matching file object keys and verify files, profiles, brand assets and private-channel access in the restored environment. Use the stock application, provider and R2 endpoint to verify TLS, a real upload/download, file access controls, both plugins, browser WebSocket delivery on both allowed origins, and reconnect after replacement. Inspect CPU, memory, DB connection usage and startup with representative traffic. The previous stack remains the rollback target until the new stores are proven, and a rollback after accepting writes needs an explicit reconciliation plan.
 
-Local Workerd returned an intermittent 503 when forwarding OAuth after roughly 31 idle seconds. Direct Mattermost still answered 302. A protected Cloudflare test must verify first-request OAuth redirects after idle, with no request replay, before cutover.
+Local Workerd returned 503 on the first forwarded request after roughly 32 idle seconds, including ordinary GETs and OAuth. A minimal HTTP container reproduced the closure without a process or proxy restart. Its request counter showed it handled the GET once, so the response was lost in forwarding. A protected Cloudflare test must verify first-request OAuth redirects after idle, with no request replay, before cutover.
 
 Do not publish public routes or activate the v2 trip until the migration and new-client checks pass and the owner authorizes cutover.

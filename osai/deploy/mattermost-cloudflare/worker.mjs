@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { waitForReadiness } from "./readiness.mjs";
 import { routeRequest } from "./route.mjs";
 
 const portNumber = 8065;
@@ -41,31 +42,7 @@ export class MattermostContainer extends DurableObject {
     const upstream = new URL(this.env.OSAI_MM_ORIGIN);
     upstream.protocol = "http:";
     const port = container.getTcpPort(portNumber);
-    const deadline = Date.now() + 75_000;
-    while (Date.now() < deadline) {
-      try {
-        const response = await port.fetch(new URL("/api/v4/system/ping", upstream), {
-          signal: AbortSignal.timeout(1_000),
-        });
-        await response.body?.cancel();
-        if (response.ok) break;
-      } catch {
-        // The socket may not be listening during migration and plugin startup.
-      }
-      await scheduler.wait(250);
-    }
-
-    const pluginPaths = [
-      "/plugins/org.osaidefense.sso/v2/api/v1/status",
-      "/plugins/org.osaidefense.public-reader/",
-    ];
-    const plugins = await Promise.all(pluginPaths.map((path) => port.fetch(new URL(path, upstream), {
-      method: "HEAD",
-      signal: AbortSignal.timeout(5_000),
-    })));
-    if (!plugins.every((response) => response.ok)) {
-      throw new Error("Mattermost plugins did not pass startup checks");
-    }
+    await waitForReadiness(port, upstream);
     this.ready = true;
   }
 }
