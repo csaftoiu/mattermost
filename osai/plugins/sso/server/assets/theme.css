@@ -16,6 +16,11 @@
 /* Whole app: OSAI type. Mattermost reads its own font variables too. */
 body, .app__body, #root { font-family: var(--osai-sans) !important; }
 .app__body { --font-family: var(--osai-sans); }
+/* Mattermost names 'Open Sans' and 'Metropolis' in many rules; text takes the OSAI faces instead.
+   Icon fonts, code and math keep theirs. Headings are serif, as on the website. */
+.app__body :not(i, code, pre, kbd, samp, .fa, .glyphicon, .katex, .katex *, .emoticon, [class^="icon-"], [class*=" icon-"]) {
+  font-family: var(--osai-sans) !important; }
+.app__body :is(h1, h2, h3, .modal-title, .channel-intro__title) { font-family: var(--osai-serif) !important; letter-spacing: -0.01em; }
 
 /* Login, signup and other logged-out pages. */
 .header-footer-route, .header-footer-route-container { background: var(--osai-ivory) !important; }
