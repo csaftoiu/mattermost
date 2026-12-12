@@ -19,6 +19,8 @@ CHAT = "https://osai-defense-chat.zapto.org" + SUFFIX
 FORUM = "https://osai-defenders.zapto.org" + SUFFIX
 WWW = "https://osai-defense.zapto.org" + SUFFIX
 BACKEND = f"http://127.0.0.1:{PORT}"
+# Rocket.Chat client only when asked: OSAI_WITH_ROCKET=1 osai/deploy/provision.py ...
+ROCKET = "https://osai-defense-rocket.zapto.org" + SUFFIX if os.environ.get("OSAI_WITH_ROCKET") == "1" else None
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = "/home/ds/osai-sso" + ("/bench" if ENV == "bench" else "")
 CONTAINER = f"osaichat-{ENV}-app"
@@ -116,7 +118,7 @@ def upload_brand_image(token):
         assert r.status in (200, 201), f"brand image HTTP {r.status}"
 
 
-def ensure_client(token, name, origin, env_file, admin_id):
+def ensure_client(token, name, origin, env_file, admin_id, callback="/auth/osai/callback"):
     have = read_env(env_file)
     status, _, apps = api("GET", "/api/v4/oauth/apps?per_page=200", token=token)
     assert status == 200, f"list oauth apps HTTP {status}"
@@ -126,7 +128,7 @@ def ensure_client(token, name, origin, env_file, admin_id):
             api("DELETE", f"/api/v4/oauth/apps/{app['id']}", token=token)
         status, _, app = api("POST", "/api/v4/oauth/apps", {
             "name": name, "description": f"{name} sign-in", "homepage": origin + "/",
-            "callback_urls": [origin + "/auth/osai/callback"], "is_trusted": True}, token=token)
+            "callback_urls": [origin + callback], "is_trusted": True}, token=token)
         assert status == 201 and app.get("is_trusted"), f"create {name} HTTP {status}"
         have = {"OSAI_SSO_CLIENT_ID": app["id"], "OSAI_SSO_CLIENT_SECRET": app["client_secret"]}
     have.update({"OSAI_ADMIN_MM_ID": admin_id, "OSAI_CHAT_URL": CHAT, "OSAI_CHAT_BACKEND_URL": BACKEND,
@@ -159,6 +161,8 @@ def main():
         upload_brand_image(token)
         ids = [ensure_client(token, "OSAI Forum & Wiki", FORUM, f"{OUT}/forum.env", admin_id),
                ensure_client(token, "OSAI Website", WWW, f"{OUT}/www.env", admin_id)]
+        if ROCKET:  # Rocket.Chat 8.x native Custom OAuth, service name "osai"
+            ids.append(ensure_client(token, "OSAI Rocket.Chat", ROCKET, f"{OUT}/rocket.env", admin_id, "/_oauth/osai"))
     finally:
         api("POST", "/api/v4/users/logout", {}, token=token)
     plugin_config({
