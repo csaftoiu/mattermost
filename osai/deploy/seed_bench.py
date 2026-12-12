@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Bench only: synthetic channels for checking the public reader. Run as ds on mgmweb:
+"""Bench only: synthetic channels for checking the public reader:
 
-    osai/deploy/seed_bench.py
+    OSAI_SSO_DIR=<bench dir used by provision.py> osai/deploy/seed_bench.py
 
 Creates (once) reader-test-public (posts, a thread, an image, a PDF), reader-test-private,
 reader-test-archived and a direct message, as the bench admin. Prints ids and URLs only.
@@ -10,7 +10,7 @@ import base64, json, os, secrets, sys, urllib.error, urllib.request
 
 B = "http://127.0.0.1:18872"
 CHAT = "https://osai-defense-chat.zapto.org:18443"
-ENVDIR = "/home/ds/osai-sso/bench"
+ENVDIR = os.environ["OSAI_SSO_DIR"]
 
 
 def env(name):

@@ -6,4 +6,4 @@ The configured team is the publication boundary. Every open channel in that open
 
 Set Mattermost's maximum upload size to 32 MiB to match the reader's download limit. The plugin checks post ownership and channel eligibility again after reading each attachment. Keep Mattermost's public-link feature disabled.
 
-Run `./build.sh` to test and package the plugin. `OSAI_READER_LOCAL_GO=1 ./build.sh` uses local Go 1.26.10. Install the resulting `dist/org.osaidefense.public-reader-1.0.0.tar.gz` using Mattermost's plugin management.
+Run `./build.sh` to test and package the plugin. `OSAI_READER_LOCAL_GO=1 ./build.sh` uses local Go 1.26.10. Install the resulting `dist/org.osaidefense.public-reader-<version>.tar.gz` using Mattermost's plugin management.

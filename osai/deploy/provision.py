@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Provision an installed OSAI chat stack (idempotent). Run as ds on mgmweb after install.sh:
+"""Provision the OSAI demo chat stack (idempotent), after install.sh, before public traffic is routed.
+This is the demo deployment's own automation (osai-defense*.zapto.org origins, local containers),
+not a generic operator command: other providers register apps as described in osai/README.md.
 
-    osai/deploy/provision.py bench|prod path/to/org.osaidefense.sso-X.tar.gz [reader-plugin.tar.gz ...]
+    OSAI_SSO_DIR=<private dir> OSAI_ADMIN_USERNAME=<name> OSAI_ADMIN_NICKNAME=<shown name> \
+    OSAI_ADMIN_EMAIL=<address> osai/deploy/provision.py bench|prod sso.tar.gz reader.tar.gz
+    (add OSAI_WITH_ROCKET=1 for the Rocket.Chat client, OSAI_ROCKET_LIVE=1 to put it in the trip and nav)
 
-Does, in order, before any public traffic is routed:
-  plugins installed + enabled + configured; team "osai"; admin "claudiu" (system admin);
-  ordinary test account "osai-test"; trusted OAuth clients for forum and website;
-  private 0600 env files under /home/ds/osai-sso[/bench]/. Never prints a secret.
+Does: plugins installed + enabled + configured; team "osai"; the admin (system admin);
+ordinary test account "osai-test"; trusted OAuth clients for forum and website [and Rocket.Chat];
+private 0600 env files in OSAI_SSO_DIR. Never prints a secret.
 """
 import json, os, secrets, subprocess, sys, urllib.error, urllib.request
 
@@ -22,7 +25,8 @@ BACKEND = f"http://127.0.0.1:{PORT}"
 # Rocket.Chat client only when asked: OSAI_WITH_ROCKET=1 osai/deploy/provision.py ...
 ROCKET = "https://osai-defense-rocket.zapto.org" + SUFFIX if os.environ.get("OSAI_WITH_ROCKET") == "1" else None
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = "/home/ds/osai-sso" + ("/bench" if ENV == "bench" else "")
+OUT = os.environ["OSAI_SSO_DIR"]
+ADMIN = [os.environ[k] for k in ("OSAI_ADMIN_USERNAME", "OSAI_ADMIN_NICKNAME", "OSAI_ADMIN_EMAIL")]
 CONTAINER = f"osaichat-{ENV}-app"
 UID = subprocess.check_output(["id", "-u", "osaichat"], text=True).strip()
 os.chdir("/")
@@ -131,6 +135,7 @@ def ensure_client(token, name, origin, env_file, admin_id, callback="/auth/osai/
             "callback_urls": [origin + callback], "is_trusted": True}, token=token)
         assert status == 201 and app.get("is_trusted"), f"create {name} HTTP {status}"
         have = {"OSAI_SSO_CLIENT_ID": app["id"], "OSAI_SSO_CLIENT_SECRET": app["client_secret"]}
+    assert app["callback_urls"] == [origin + callback], f"{name}: callback differs; fix it in the System Console first"
     have.update({"OSAI_ADMIN_MM_ID": admin_id, "OSAI_CHAT_URL": CHAT, "OSAI_CHAT_BACKEND_URL": BACKEND,
                  "OSAI_FORUM_URL": FORUM, "OSAI_WWW_URL": WWW})
     write_env(env_file, have)
@@ -153,7 +158,7 @@ def main():
     mmctl("team", "modify", "osai", "--public")
 
 
-    admin_id, admin = ensure_user("claudiu", "Claudiu", "sysadmin@deepersystems.com", f"{OUT}/admin.env", True)
+    admin_id, admin = ensure_user(*ADMIN, f"{OUT}/admin.env", True)
     test_id, _ = ensure_user("osai-test", "OSAI Test", "osai-test@example.invalid", f"{OUT}/test-account.env", False)
 
     token = login(admin)

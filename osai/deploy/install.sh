@@ -1,7 +1,9 @@
 #!/bin/sh
-# Install or update the OSAI chat stack on mgmweb: rootless Podman under user osaichat,
-# Postgres + stock Mattermost Team Edition in one pod, published on loopback only.
-# Usage (as ds, from a clean checkout of origin/main): osai/deploy/install.sh bench|prod
+# Install or update the OSAI chat stack: rootless Podman under the system user osaichat
+# (home /var/lib/osaichat, subuid range, linger on), Postgres + stock Mattermost Team Edition
+# in one pod, published on loopback only. See osai/README.md.
+# Usage (as a sudo-capable admin, from a clean checkout): osai/deploy/install.sh bench|prod
+#   prod needs outgoing mail settings once: OSAI_MAIL_ENV=/path/to/mail.env (see env/mail.example.env).
 # Secrets are generated into /var/lib/osaichat/secrets (0600, osaichat) and never printed.
 set -eu
 env=${1:?bench or prod}
@@ -31,8 +33,16 @@ if ! sudo test -e "$db"; then
   printf 'MM_SQLSETTINGS_DATASOURCE=postgres://mmuser:%s@localhost:5432/mattermost?sslmode=disable&connect_timeout=10\n' "$pw" | sudo install -o osaichat -g osaichat -m 0600 /dev/stdin "$app"
   unset pw
 fi
-if [ "$env" = prod ] && ! sudo grep -q '^MM_EMAILSETTINGS_SMTPPASSWORD=' "$app"; then
-  sudo sh -c "printf 'MM_EMAILSETTINGS_SMTPPASSWORD=%s\n' \"\$(cat /home/ds/wiki-smtp-password)\" >> '$app'"
+# Outgoing mail (password reset): operator-local settings + SMTP password, kept with the secrets.
+mail="$home/secrets/$env-mail.env"
+if [ -n "${OSAI_MAIL_ENV:-}" ]; then
+  sudo install -o osaichat -g osaichat -m 0600 "$OSAI_MAIL_ENV" "$mail"
+fi
+mailfile=
+if sudo test -e "$mail"; then
+  mailfile="EnvironmentFile=$mail"
+elif [ "$env" = prod ]; then
+  echo "prod needs mail settings: rerun with OSAI_MAIL_ENV=<file like env/mail.example.env>" >&2; exit 1
 fi
 
 # Quadlet units.
@@ -82,6 +92,7 @@ Pod=osaichat-$env.pod
 EnvironmentFile=$home/deploy/$env/common.env
 EnvironmentFile=$home/deploy/$env/$env.env
 EnvironmentFile=$app
+$mailfile
 Volume=osaichat-$env-config:/mattermost/config
 Volume=osaichat-$env-data:/mattermost/data
 Volume=osaichat-$env-logs:/mattermost/logs

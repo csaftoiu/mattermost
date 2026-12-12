@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Server-side check of the chat half of the sign-in contract. Run as ds on mgmweb:
+"""Server-side check of the chat half of the sign-in contract, against a stack set up by provision.py:
 
-    osai/deploy/smoke_test.py bench|prod
+    OSAI_SSO_DIR=<same dir as provision.py> [OSAI_ROCKET_URL=<rocket origin>] osai/deploy/smoke_test.py bench|prod
 
 Uses the ordinary test account and the forum client; prints no secrets. Leaves the test
 account's nickname as it found it.
@@ -9,7 +9,7 @@ account's nickname as it found it.
 import base64, hashlib, json, os, secrets, sys, urllib.error, urllib.parse, urllib.request
 
 ENV = sys.argv[1]
-OUT = "/home/ds/osai-sso" + ("/bench" if ENV == "bench" else "")
+OUT = os.environ["OSAI_SSO_DIR"]
 
 
 def env(path):

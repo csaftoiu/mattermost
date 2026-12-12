@@ -14,13 +14,5 @@ https://github.com/mattermost/mattermost/tree/v11.7.16 (commit `b1f8b32ed3172228
 | `osai/plugins/public-reader/` | `org.osaidefense.public-reader`: logged-out read-only view of public channels |
 | `osai/deploy/` | Quadlet install (`install.sh bench|prod`), provisioning (`provision.py`), Mattermost settings, nginx vhost |
 
-Deploy (as `ds` on mgmweb, from a clean checkout of `origin/main`):
-
-```sh
-osai/plugins/sso/build.sh                 # -> osai/plugins/sso/dist/org.osaidefense.sso-<v>.tar.gz
-osai/plugins/public-reader/build.sh
-osai/deploy/install.sh prod               # Mattermost on 127.0.0.1:8872
-osai/deploy/provision.py prod osai/plugins/sso/dist/*.tar.gz osai/plugins/public-reader/dist/*.tar.gz
-```
-
-Secrets live only in `/var/lib/osaichat/secrets/` and `/home/ds/osai-sso/` (0600), never in git.
+Setup, both connecting a site to an existing provider and reproducing the demo host from a fresh
+install: [`osai/README.md`](osai/README.md). Secrets live only in 0600 files outside git.

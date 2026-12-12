@@ -1,17 +1,24 @@
-# OSAI single sign-on contract (v1, owner s4645)
+# OSAI single sign-on contract (v1)
 
-Hosts: CHAT=https://osai-defense-chat.zapto.org  FORUM=https://osai-defenders.zapto.org  WWW=https://osai-defense.zapto.org
-Mattermost Team 11.7.16 (stock) on 127.0.0.1:8872 is the only identity provider and the only place to sign up.
+Origins (one per role; the demo's values shown; setup steps in osai/README.md):
+  CHAT=https://osai-defense-chat.zapto.org      Mattermost: the identity provider, the only place to sign up
+  FORUM=https://osai-defenders.zapto.org        WWW=https://osai-defense.zapto.org
+  ROCKET=https://osai-defense-rocket.zapto.org  (optional fourth site, section 4a)
+An origin is exact: scheme https, lowercase host, and the port if not 443 (a bench uses e.g. :18443).
+CHAT is Mattermost Team 11.7.16 (stock) with the org.osaidefense.sso plugin. Server-to-server calls go to
+CHAT_BACKEND: the public CHAT origin, or a loopback address when the app runs on the same machine.
 Identity key everywhere = Mattermost user id (26 chars, immutable). Never key or bind on email.
 
 ## 0. Rules for every site
 - Anonymous reading never redirects. Sign-in only on an explicit click.
-- Return-URL check (each hop, each site): absolute URL, scheme https, host exactly one of the three
-  (lowercase, no port, no userinfo), no control chars/backslashes, <= 2048 chars. Otherwise use your own "/".
+- Return-URL check (each hop, each site): absolute URL whose origin is exactly one of the configured
+  origins (CHAT, FORUM, WWW, and ROCKET when it is part of the trip), no userinfo, no control
+  chars/backslashes, <= 2048 chars. Otherwise use your own "/".
 - All cookies host-only (no Domain attribute), Secure, HttpOnly, SameSite=Lax.
 - Never log tokens, codes, secrets or cookies.
 
 ## 1. Links every site renders
+(CHAT/sso/ is the provider's nginx alias of CHAT/plugins/org.osaidefense.sso/, see deploy/nginx/chat.conf.)
 - Sign in:        CHAT/sso/signin?return=<urlencoded current page>
 - Create account: CHAT/sso/signup?return=<urlencoded current page>
 - Sign out:       CHAT/sso/signout?return=<urlencoded current page>
@@ -33,10 +40,10 @@ GET /auth/osai/login?return=R
   (Trusted client: no consent screen; with a chat session it returns at once.)
 GET /auth/osai/callback?code&state
   constant-time state check;
-  POST CHAT/oauth/access_token  (application/x-www-form-urlencoded)
+  POST CHAT_BACKEND/oauth/access_token  (application/x-www-form-urlencoded)
       grant_type=authorization_code&code&redirect_uri&client_id&client_secret&code_verifier
-  GET  CHAT/api/v4/users/me      Authorization: Bearer <access_token>
-  POST CHAT/api/v4/users/logout  Authorization: Bearer <access_token>   (revokes it; then forget both tokens)
+  GET  CHAT_BACKEND/api/v4/users/me      Authorization: Bearer <access_token>
+  POST CHAT_BACKEND/api/v4/users/logout  Authorization: Bearer <access_token>   (revokes it; then forget both tokens)
   reject if delete_at != 0.
   mm_user_id = id; username = username; display_name = trim(nickname), or username if that is empty (chat hides full names, so it shows the same).
   upsert local user BY mm_user_id; overwrite local username + display name with these.
@@ -63,13 +70,14 @@ Switch on: OSAI_WITH_ROCKET=1 OSAI_ROCKET_LIVE=1 osai/deploy/provision.py ... se
 sign-in plugin (trip + account-page nav, reached from chat's main menu) and the public reader (nav).
 
 ## 5. Profile sync (pull, every 60 s, plus on every login)
-GET CHAT/sso/api/v1/profiles?since=<cursor>   (cursor 0 the first time)
+GET CHAT_BACKEND/plugins/org.osaidefense.sso/api/v1/profiles?since=<cursor>   (cursor 0 the first time)
   Authorization: Basic base64(client_id:client_secret)
   200 {"cursor": <int ms>, "users": [{"mm_user_id","username","display_name","active": bool}]}
 Apply to users you already know (by mm_user_id); inactive -> end their local sessions; store cursor.
 
-## 6. Credentials
-Private 0600 files on mgmweb (never in git or messages):
-  /home/ds/osai-sso/forum.env   /home/ds/osai-sso/www.env
-  OSAI_SSO_CLIENT_ID, OSAI_SSO_CLIENT_SECRET, OSAI_ADMIN_MM_ID, OSAI_CHAT_URL
-Bench uses /home/ds/osai-sso/bench/{forum,www}.env with the same names.
+## 6. Credentials and settings per site
+Secrets: OSAI_SSO_CLIENT_ID, OSAI_SSO_CLIENT_SECRET (from the provider's operator, out of band only:
+a private channel or a 0600 file on a shared host; never in git, issues, chat, URLs or command lines).
+Settings: OSAI_CHAT_URL (CHAT), OSAI_CHAT_BACKEND_URL (CHAT_BACKEND), OSAI_FORUM_URL, OSAI_WWW_URL,
+OSAI_ROCKET_URL (only once Rocket.Chat is in the trip), OSAI_ADMIN_MM_ID (the one Mattermost user id that
+gets admin on the site; omit if the site grants no admin through sign-in).
