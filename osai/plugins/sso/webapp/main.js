@@ -33,9 +33,17 @@
             fetch(BASE + '/api/v1/status', {credentials: 'same-origin'}).
                 then(function (r) { return r.ok ? r.json() : null; }).
                 then(function (d) {
-                    if (d && d.chain) {
-                        window.location.assign(BASE + '/continue?return=' + encodeURIComponent(window.location.href));
+                    if (!d || !d.chain) {
+                        return;
                     }
+                    // Chat's own post-login route change can cancel a navigation started
+                    // at the same moment, so try again until the page actually leaves.
+                    var go = function () {
+                        window.location.assign(BASE + '/continue?return=' + encodeURIComponent(window.location.href));
+                    };
+                    go();
+                    setTimeout(go, 1500);
+                    setTimeout(go, 4000);
                 }).
                 catch(function () { /* chat keeps working; the trip runs on the next login */ });
         }
