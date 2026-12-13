@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { edgeCacheable, edgeStorable, routeRequest } from "./route.mjs";
+import { assetRevision } from "./signin.mjs";
 
 const env = {
   OSAI_MM_ORIGIN: "https://mm.osaid.io",
@@ -69,6 +70,12 @@ test("the form paints at the edge when signed out and warms Mattermost", async (
   const html = await form.response.text();
   assert.ok(!html.includes("alert(1)"), "the return is never written into the page");
   assert.ok(!html.includes("aria-current"), "the form belongs to all four sites");
+  assert.ok(html.includes(`src="/sso/v2/form.js?v=${assetRevision}"`), "the script URL names its release");
+  for (const path of [`/sso/v2/form.js?v=${assetRevision}`, `/sso/v2/nav.js?v=${assetRevision}`]) {
+    const script = await route(path);
+    assert.match(script.response.headers.get("Content-Type"), /^text\/javascript/, path);
+    assert.deepEqual(script.seen, [], path);
+  }
 
   const signedIn = await route("/sso/v2/signup?return=x", { cookie: "MMAUTHTOKEN=t" });
   assert.deepEqual(signedIn.seen, ["/plugins/org.osaidefense.sso/v2/signup?return=x"]);

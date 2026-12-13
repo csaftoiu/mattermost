@@ -3,6 +3,10 @@
 // to Mattermost's own login and signup APIs, then completes at
 // /sso/v2/signin?return=..., where the SSO plugin validates the return.
 
+// Names this release of form.js and nav.js in their URLs (each is cached for
+// five minutes): change it whenever either script changes.
+export const assetRevision = "shared-20261213-1";
+
 // The four sites; the other three may read Mattermost's sign-in status.
 export const sites = [
   ["https://osaid.io/", "Website"],
@@ -92,7 +96,7 @@ export function formPage(mode) {
 <p class="alt" data-for="signin"${signup ? " hidden" : ""}>New here? <a href="#" data-mode="signup">Create an account</a></p>
 <p class="alt" data-for="signup"${signup ? "" : " hidden"}>Already have an account? <a href="#" data-mode="signin">Sign in</a></p>
 </div></main>
-<script src="/sso/v2/form.js" defer></script>
+<script src="/sso/v2/form.js?v=${assetRevision}" defer></script>
 </body></html>`;
 }
 

@@ -1,4 +1,4 @@
-import { formPage, formPolicy, formRedirect, formScript, navScript, sites } from "./signin.mjs";
+import { assetRevision, formPage, formPolicy, formRedirect, formScript, navScript, sites } from "./signin.mjs";
 
 const ssoPlugin = "/plugins/org.osaidefense.sso";
 // Change with the SSO plugin's theme.css so browsers drop their hour-long copy.
@@ -280,7 +280,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
     if (browserRead && !reader && response.headers.get("Content-Type")?.startsWith("text/html")) {
       return new HTMLRewriter().on("head", {
         element(head) {
-          if (canonical) head.prepend('<script src="/sso/v2/nav.js"></script>', { html: true });
+          if (canonical) head.prepend(`<script src="/sso/v2/nav.js?v=${assetRevision}"></script>`, { html: true });
           head.append(`<link rel="stylesheet" href="/sso/theme.css?v=${themeVersion}">`, { html: true });
         },
       }).on("#initialPageLoadingScreen > .LoadingScreen__background > svg", {
