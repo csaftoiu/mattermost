@@ -129,7 +129,23 @@ the four origins; returns into the form itself fall back to `MM/`.
   Sites end exactly the local sessions holding that grant; `active:false` ends all of a user's
   sessions.
 
-### Private client registration and release sequence
+### Releases and rollback (current v3)
+
+- Release Website and Forum changes together inside a Mattermost release
+  pause; Mattermost itself follows the guarded rollback runbook in
+  `osai/deploy/mattermost-cloudflare/README.md` (pause until `stopped`,
+  provider stopped, two zero-session counts, operator clearance; the guard
+  is never removed).
+- Forum keeps its grant verifier and public reads through every release and
+  rollback. No rollback restores legacy token validation.
+- No rollback revokes or deletes an OAuth registration or allowlist entry
+  automatically; any such change is a separate, explicitly authorized step.
+
+### Private client registration and release sequence (legacy provisioning reference only)
+
+The rest of this subsection records how the v2 clients were first
+provisioned, including its legacy rollback. It is a reference, not the
+current release or rollback procedure; see the subsection above.
 
 - Build the SSO and public reader plugins at the reviewed clean main commit.
   Deploy the auth front door from `osai/deploy/auth-worker` only after private
