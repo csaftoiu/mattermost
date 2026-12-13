@@ -1,30 +1,97 @@
 import { DurableObject } from "cloudflare:workers";
+import { lifecycleStep } from "./lifecycle.mjs";
 import { waitForReadiness } from "./readiness.mjs";
 import { routeRequest } from "./route.mjs";
 
 const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
+// Change whenever the image changes (plugins, Mattermost, start.go).
+const imageRelease = "e866244";
+
+function paused(state, why) {
+  return new Response(why, {
+    status: 503,
+    headers: { "Cache-Control": "no-store", "Retry-After": "30", ...(state ? { "X-OSAI-Container": state } : {}) },
+  });
+}
 
 export class MattermostContainer extends DurableObject {
   starting;
+  stopping;
+  signalled = false;
+  stopFailed = false;
+  inflight = 0;
   ready = false;
+  stored;
 
   async fetch(request) {
     const container = this.ctx.container;
-    if (!this.ready || !container.running) {
+    this.stored ??= await this.ctx.storage.get("release");
+    const step = lifecycleStep({
+      maintenance: this.env.OSAI_MM_MAINTENANCE === "1",
+      running: container.running,
+      stored: this.stored,
+      release: imageRelease,
+    });
+    if (step === "stop" || step === "stopped") {
+      // The release pause: admit nothing and ask Mattermost to exit. Never
+      // start, destroy or kill anything.
+      const state = step === "stopped" ? "stopped" : this.stopFailed ? "stop-failed" : "running";
+      if (step === "stop") {
+        this.stopping ??= this.stop().finally(() => { this.stopping = undefined; });
+      }
+      return paused(state, "Mattermost is paused for a release");
+    }
+    if (step === "mismatch") {
+      console.error("release mismatch: pause required", { running: this.stored ?? null, worker: imageRelease });
+      return paused(null, "Mattermost temporarily unavailable");
+    }
+    if (step === "start" || !this.ready) {
       this.starting ??= this.startAndCheck().finally(() => { this.starting = undefined; });
       await this.starting;
     }
 
     const url = new URL(request.url);
     url.protocol = "http:";
-    return container.getTcpPort(portNumber).fetch(new Request(url, request));
+    this.inflight++;
+    try {
+      return await container.getTcpPort(portNumber).fetch(new Request(url, request));
+    } finally {
+      this.inflight--;
+    }
+  }
+
+  // One graceful signal per object, shared by every paused request. It waits
+  // until this object's forwards have their response headers (it cannot see
+  // requests of an earlier deployment); Mattermost's graceful shutdown owns
+  // the work still in progress. A failure is logged and reported in
+  // X-OSAI-Container, and the next paused request tries again.
+  async stop() {
+    try {
+      this.stopFailed = false;
+      while (this.inflight > 0) await scheduler.wait(100);
+      const container = this.ctx.container;
+      if (this.signalled || !container.running) return;
+      const exited = container.monitor();
+      container.signal(15);
+      this.signalled = true;
+      console.log("Mattermost container asked to exit (SIGTERM)");
+      exited.then(
+        () => console.log("Mattermost container exited"),
+        (error) => console.error("Mattermost container exited with an error", String(error)),
+      );
+    } catch (error) {
+      this.stopFailed = true;
+      console.error("Mattermost pause could not signal the container", String(error));
+    }
   }
 
   async startAndCheck() {
     this.ready = false;
     const container = this.ctx.container;
     if (!container.running) {
+      await this.ctx.storage.put("release", imageRelease);
+      this.stored = imageRelease;
       container.start({
         image: container.images.base,
         instance: "basic",
