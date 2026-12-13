@@ -124,13 +124,13 @@ def provision(operator_file, output_dir, provider, clients):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", choices=SITES, help="Register one canonical client")
-    parser.add_argument("--incumbent", action="store_true", help="Use the incumbent Zapto provider for the forum-only phase")
+    parser.add_argument("--incumbent", action="store_true", help="Use the incumbent Zapto provider for an explicitly selected Forum or Website client")
     parser.add_argument("--operator-json", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    if args.incumbent and args.client != "forum":
-        parser.error("--incumbent requires --client forum")
+    if args.incumbent and args.client not in ("forum", "www"):
+        parser.error("--incumbent requires --client forum or --client www")
     provider = INCUMBENT_PROVIDER if args.incumbent else PROVIDER
     clients = (args.client,) if args.client else tuple(SITES)
     print(f"Provider: {provider}")

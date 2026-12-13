@@ -152,6 +152,13 @@ or forward its code or state.
   forum-first rollback, disable the new Forum OAuth entry point first, then
   remove only its added allowlist entry and revoke only its dedicated client
   if authorized.
+- For a separate Website phase, preview with
+  `python3 osai/deploy/provision_v2_oauth.py --incumbent --client www`.
+  After authorization, the same apply flags provision only `OSAI v2 Website`
+  with `https://osaid.io/auth/osai/callback` and save `www-oauth.json`.
+  Keep its registration and credential map for canonical reuse. Preserve the
+  incumbent Website registration and its callback. The incumbent mode
+  requires an explicit Forum or Website selection.
 - Hand the Forum, Website, and Rocket JSON files to their owners through a
   private pipe. Use Worker config for public origins. Append only dedicated
   client IDs required by profile readers to the existing comma-separated
