@@ -81,10 +81,13 @@ test("during a release pause sign-in goes to the paused app, not the form", asyn
     ["/sso/signup", "/plugins/org.osaidefense.sso/signup"],
     ["/login?redirect_to=%2F", "/login?redirect_to=%2F"],
     ["/signup_user_complete", "/signup_user_complete"],
+    ["/osai/channels/town-square", "/osai/channels/town-square"],
   ]) {
     const seen = [];
     const warmed = [];
-    const response = await routeRequest(new Request(env.OSAI_MM_ORIGIN + path), paused, async (up) => {
+    const response = await routeRequest(new Request(env.OSAI_MM_ORIGIN + path, {
+      headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
+    }), paused, async (up) => {
       seen.push(new URL(up.url).pathname + new URL(up.url).search);
       return new Response("paused", { status: 503 });
     }, {}, (p) => warmed.push(p));

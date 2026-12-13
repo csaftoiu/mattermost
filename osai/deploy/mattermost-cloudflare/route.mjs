@@ -45,7 +45,8 @@ function edgeResponse(url, request, assets, warm, paused) {
     return redirect(url.pathname + url.search);
   }
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  if (paused && (formModes[url.pathname] || url.pathname === "/login" || url.pathname === "/signup_user_complete")) {
+  if (paused && (formModes[url.pathname] || url.pathname === "/login" || url.pathname === "/signup_user_complete" ||
+      teamPage.test(url.pathname))) {
     // No form while Mattermost is paused for a release: the paused app answers 503.
     return null;
   }
