@@ -1,4 +1,4 @@
-"""Plan or register the three canonical OAuth clients without changing legacy apps."""
+"""Plan or register canonical OAuth clients without changing legacy apps."""
 import argparse
 import hmac
 import json
@@ -7,8 +7,10 @@ from pathlib import Path
 import tempfile
 import urllib.error
 import urllib.request
+from functools import partial
 
 PROVIDER = "https://mm.osaid.io"
+INCUMBENT_PROVIDER = "https://osai-defense-chat.zapto.org"
 SITES = {
     "forum": ("OSAI v2 Forum", "https://forum.osaid.io", "/auth/osai/callback"),
     "www": ("OSAI v2 Website", "https://osaid.io", "/auth/osai/callback"),
@@ -21,12 +23,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def api(method, path, *, body=None, token=None, expected=200):
+def api(provider, method, path, *, body=None, token=None, expected=200):
     headers = {"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest"}
     if token:
         headers["Authorization"] = "Bearer " + token
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(PROVIDER + path, method=method, data=data, headers=headers)
+    req = urllib.request.Request(provider + path, method=method, data=data, headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=15) as result:
             if result.status != expected:
@@ -54,23 +56,24 @@ def store_private(path, data):
             os.unlink(staged.name)
 
 
-def list_apps(token):
+def list_apps(request, token):
     apps = []
     for page in range(100):
-        _, batch = api("GET", f"/api/v4/oauth/apps?page={page}&per_page=200", token=token)
+        _, batch = request("GET", f"/api/v4/oauth/apps?page={page}&per_page=200", token=token)
         apps.extend(batch)
         if len(batch) < 200:
             return apps
     raise RuntimeError("OAuth app list exceeded pagination cap")
 
 
-def provision(operator_file, output_dir):
+def provision(operator_file, output_dir, provider, clients):
+    request = partial(api, provider)
     os.umask(0o077)
     output_dir.mkdir(parents=True, exist_ok=True)
     if output_dir.is_symlink() or output_dir.stat().st_mode & 0o077:
         raise RuntimeError("Credential output directory must be restricted")
     operator = read_private(operator_file)
-    headers, identity = api("POST", "/api/v4/users/login", body={
+    headers, identity = request("POST", "/api/v4/users/login", body={
         "login_id": operator["login_id"], "password": operator["password"],
     })
     token = headers.get("Token")
@@ -81,9 +84,10 @@ def provision(operator_file, output_dir):
             identity["id"], operator["expected_admin_mm_id"]
         ):
             raise RuntimeError("Provider operator does not match the existing immutable admin identity")
-        apps = list_apps(token)
+        apps = list_apps(request, token)
         plans = []
-        for role, (name, origin, suffix) in SITES.items():
+        for role in clients:
+            name, origin, suffix = SITES[role]
             callback = origin + suffix
             target = output_dir / (role + "-oauth.json")
             matches = [app for app in apps if app.get("name") == name]
@@ -101,7 +105,7 @@ def provision(operator_file, output_dir):
                     raise RuntimeError(f"Dedicated {role} credential file exists without a matching app")
                 plans.append((role, name, origin, callback, target))
         for role, name, origin, callback, target in plans:
-            _, app = api("POST", "/api/v4/oauth/apps", expected=201, token=token, body={
+            _, app = request("POST", "/api/v4/oauth/apps", expected=201, token=token, body={
                 "name": name, "description": name + " sign-in", "homepage": origin + "/",
                 "callback_urls": [callback], "is_trusted": True,
             })
@@ -114,23 +118,31 @@ def provision(operator_file, output_dir):
             })
         print("Dedicated credentials verified in the restricted output directory.")
     finally:
-        api("POST", "/api/v4/users/logout", body={}, token=token)
+        request("POST", "/api/v4/users/logout", body={}, token=token)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client", choices=SITES, help="Register one canonical client")
+    parser.add_argument("--incumbent", action="store_true", help="Use the incumbent Zapto provider for the forum-only phase")
     parser.add_argument("--operator-json", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    for role, (_, origin, suffix) in SITES.items():
+    if args.incumbent and args.client != "forum":
+        parser.error("--incumbent requires --client forum")
+    provider = INCUMBENT_PROVIDER if args.incumbent else PROVIDER
+    clients = (args.client,) if args.client else tuple(SITES)
+    print(f"Provider: {provider}")
+    for role in clients:
+        _, origin, suffix = SITES[role]
         print(f"{role}: {origin}{suffix}")
     if not args.apply:
         print("Plan only. No provider request was made.")
         return
     if args.operator_json is None or args.output_dir is None:
         parser.error("--apply requires --operator-json and --output-dir")
-    provision(args.operator_json, args.output_dir)
+    provision(args.operator_json, args.output_dir, provider, clients)
 
 
 if __name__ == "__main__":

@@ -138,6 +138,20 @@ or forward its code or state.
   only, then emits separate 0600 JSON maps. Run one operator process against
   the dedicated output directory. Review before retry if an app was created
   but its file could not be saved; the helper refuses silent replacement.
+- For the forum-first phase, run
+  `python3 osai/deploy/provision_v2_oauth.py --incumbent --client forum`
+  to preview the existing Zapto provider and the sole callback
+  `https://forum.osaid.io/auth/osai/callback`. After authorization, add the
+  same apply flags and use the restricted `forum-oauth.json` for direct
+  Forum OAuth. This creates the same `OSAI v2 Forum` app the canonical
+  provisioner expects. When the same provider database moves to the canonical
+  host, retain its app row and credential file for that provisioner to
+  verify. Leave existing registrations and provider settings in place.
+  Append the new client ID to `ProfileClientIDs` only after reading the
+  incumbent settings and confirming existing entries are preserved. For a
+  forum-first rollback, disable the new Forum OAuth entry point first, then
+  remove only its added allowlist entry and revoke only its dedicated client
+  if authorized.
 - Hand the Forum, Website, and Rocket JSON files to their owners through a
   private pipe. Use Worker config for public origins. Append only dedicated
   client IDs required by profile readers to the existing comma-separated
