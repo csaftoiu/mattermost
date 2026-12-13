@@ -39,6 +39,27 @@ test("Mattermost's login routes go to the shared screen with their deep return",
   assert.deepEqual(legacy.seen, ["/login"], "the retired host keeps stock behavior");
 });
 
+test("a guest's chat page navigation goes straight to the form; nothing else does", async () => {
+  const open = async (path, { cookie, accept = "text/html", mode, origin } = {}) => {
+    const seen = [];
+    const response = await routeRequest(new Request((origin ?? env.OSAI_MM_ORIGIN) + path, {
+      headers: { Accept: accept, ...(mode ? { "Sec-Fetch-Mode": mode } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+    }), env, async (up) => { seen.push(new URL(up.url).pathname); return new Response("app"); });
+    return { location: response.headers.get("Location"), seen };
+  };
+  for (const path of ["/osai/channels/town-square?x=1", "/osai/messages/@ada", "/osai/pl/abc", "/osai/threads"]) {
+    assert.equal((await open(path)).location, "/sso/v2/signin?return=" + encodeURIComponent(env.OSAI_MM_ORIGIN + path));
+  }
+  for (const path of ["/osai", "/osai/integrations", "/plugins/x/channels/y", "/api/v4/channels/x", "/public/channels/x", "/admin_console/channels/x"]) {
+    assert.equal((await open(path)).location, null, path);
+  }
+  assert.deepEqual((await open("/osai/channels/x", { cookie: "MMAUTHTOKEN=t" })).seen, ["/osai/channels/x"]);
+  assert.equal((await open("/osai/channels/x", { accept: "application/json" })).location, null);
+  assert.ok((await open("/osai/channels/x", { mode: "navigate" })).location);
+  assert.equal((await open("/osai/channels/x", { mode: "cors" })).location, null, "a script fetch asking for HTML");
+  assert.equal((await open("/osai/channels/x", { origin: env.OSAI_MM_LEGACY_ORIGIN })).location, null);
+});
+
 test("the form paints at the edge when signed out and warms Mattermost", async () => {
   const form = await route("/sso/signin?return=%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E");
   assert.equal(form.response.status, 200);

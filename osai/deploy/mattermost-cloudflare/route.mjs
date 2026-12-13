@@ -2,6 +2,14 @@ import { formPage, formPolicy, formRedirect, formScript, navScript, sites } from
 
 const ssoPlugin = "/plugins/org.osaidefense.sso";
 const readerPlugin = "/plugins/org.osaidefense.public-reader";
+// Mattermost's signed-in team pages: /<team>/channels|messages|pl|threads/...
+// Team names are 2-64 of a-z, 0-9, - and _; Mattermost reserves the first
+// segments it routes itself.
+const teamPage = /^\/(?!(?:api|static|plugins|plug|sso|public|oauth|admin_console|login|signup_user_complete|help|landing|_redirect|_popout)\/)[a-z0-9][a-z0-9_-]{1,63}\/(?:channels|messages|pl|threads)(?:\/|$)/;
+// A page load: Sec-Fetch-Mode says so when present; older browsers send none,
+// so only then does an HTML Accept count.
+const navigation = (headers) => headers.has("Sec-Fetch-Mode")
+  ? headers.get("Sec-Fetch-Mode") === "navigate" : (headers.get("Accept") ?? "").includes("text/html");
 const formModes = {
   "/sso/signin": "signin", "/sso/signup": "signup", "/sso/v2/signin": "signin", "/sso/v2/signup": "signup",
 };
@@ -43,6 +51,13 @@ function edgeResponse(url, request, assets, warm, paused) {
   }
   if (url.pathname === "/login" || url.pathname === "/signup_user_complete") {
     return redirect(formRedirect(url));
+  }
+  if (request.method === "GET" && !hasSession(request.headers) && teamPage.test(url.pathname) &&
+      navigation(request.headers)) {
+    // A guest opening a chat page would load the whole app only to be sent to
+    // the form; send them there now. The browser keeps the fragment across the
+    // redirect and the form adds it to the return.
+    return redirect("/sso/v2/signin?return=" + encodeURIComponent(url.href));
   }
   const mode = formModes[url.pathname];
   if (mode && !hasSession(request.headers)) {
