@@ -111,7 +111,10 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
     url.pathname = ssoPlugin + "/v2/api/v1/logout";
   } else if (url.pathname.startsWith("/sso/")) {
     url.pathname = ssoPlugin + url.pathname.slice("/sso".length);
-  } else if (url.pathname === "/public" || url.pathname.startsWith("/public/")) {
+  }
+  // The reader's pages are self-contained under their own policy: no injection.
+  const reader = url.pathname === "/public" || url.pathname.startsWith("/public/");
+  if (reader) {
     url.pathname = readerPlugin + (url.pathname.slice("/public".length) || "/");
   }
 
@@ -137,7 +140,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
   try {
     const forwarded = new Request(url, request);
     const response = await forward(new Request(forwarded, { headers }));
-    if (browserRead && response.headers.get("Content-Type")?.startsWith("text/html")) {
+    if (browserRead && !reader && response.headers.get("Content-Type")?.startsWith("text/html")) {
       return new HTMLRewriter().on("head", {
         element(head) {
           if (canonical) head.prepend('<script src="/sso/v2/nav.js"></script>', { html: true });

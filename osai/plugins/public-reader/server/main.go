@@ -37,13 +37,14 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 // readerScript completes the bar's sign-in, sign-up and sign-out links with
 // the exact page when they are followed: the fragment never reaches the
 // server, so the server-built href (query kept, fragment lost) is only the
-// no-script fallback.
-const readerScript = `(function(){function r(e){var a=e.target.closest&&e.target.closest('a[data-return]');if(a)a.href=a.getAttribute('data-return')+encodeURIComponent(location.href)}['click','auxclick','contextmenu'].forEach(function(t){document.addEventListener(t,r)})})()`
+// no-script fallback. When a tab comes back into view it asks the shared
+// status and reloads if the browser signed in or out meanwhile.
+const readerScript = `(function(){function r(e){var a=e.target.closest&&e.target.closest('a[data-return]');if(a)a.href=a.getAttribute('data-return')+encodeURIComponent(location.href)}['click','auxclick','contextmenu'].forEach(function(t){document.addEventListener(t,r)});var shown=document.documentElement.getAttribute('data-signed-in');function check(){if(document.visibilityState!=='visible')return;fetch('/sso/v2/session',{credentials:'same-origin',cache:'no-store'}).then(function(s){return s.ok?s.json():null}).then(function(d){if(d&&(d.signed_in?'1':'0')!==shown)location.reload()},function(){})}document.addEventListener('visibilitychange',check);addEventListener('focus',check);addEventListener('pageshow',function(e){if(e.persisted)check()})})()`
 
 var readerPolicy = func() string {
 	sum := sha256.Sum256([]byte(readerScript))
 	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
-		"'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		"'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 }()
 
 type settings struct {
@@ -177,7 +178,7 @@ type postView struct {
 type page struct {
 	Title, ChannelURL, Native, Previous, Next string
 	Website, Forum, Rocket                    string
-	Index                                     bool
+	Index, SignedIn                           bool
 	Auth                                      []authLink
 	Script                                    template.JS
 	Channels                                  []link
@@ -382,6 +383,7 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 			data.Auth = []authLink{shared("Sign in", "signin")}
 		}
 		data.Script = readerScript
+		data.SignedIn = signedIn
 	} else if !signedIn {
 		data.Auth = []authLink{{Text: "Sign in", Href: "/sso/signin?return=" + url.QueryEscape(pageLink(canonical, current))}}
 	}
