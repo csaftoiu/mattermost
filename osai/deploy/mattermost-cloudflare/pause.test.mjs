@@ -8,6 +8,9 @@ export function resolve(specifier, context, next) {
   if (specifier === "cloudflare:workers") {
     return { url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }", shortCircuit: true };
   }
+  if (specifier.endsWith(".woff2")) {
+    return { url: "data:text/javascript,export default new Uint8Array()", shortCircuit: true };
+  }
   return next(specifier, context);
 }`));
 globalThis.scheduler = { wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
