@@ -16,7 +16,7 @@ The Worker is unrouted by default. It accepts the canonical and legacy origins e
 
 ## Image inputs
 
-Place the two reviewed `org.osaidefense.sso-1.2.0.tar.gz` and `org.osaidefense.public-reader-1.2.0.tar.gz` bundles, their same-name detached OpenPGP signatures ending in `.tar.gz.sig`, and the armored verification key `osai-plugins.asc` in the ignored `release/` directory. Sign the reviewed archives with a release key outside the Docker build. Only the public key, archives, and detached signatures enter the image. Keep the signing key private. The server verifies the prepackaged signatures and installs the enabled plugins when a container starts.
+Place the two reviewed `org.osaidefense.sso-1.2.0.tar.gz` and `org.osaidefense.public-reader-1.2.1.tar.gz` bundles, their same-name detached OpenPGP signatures ending in `.tar.gz.sig`, and the armored verification key `osai-plugins.asc` in the ignored `release/` directory. Sign the reviewed archives with a release key outside the Docker build. Only the public key, archives, and detached signatures enter the image. Keep the signing key private. The server verifies the prepackaged signatures and installs the enabled plugins when a container starts.
 
 From this directory, install dependencies with `npm ci`. Run `npx wrangler deploy --dry-run` to validate packaging without publishing. For isolated runtime verification, run `npx wrangler dev --local` with private synthetic bindings and a local Docker engine.
 
