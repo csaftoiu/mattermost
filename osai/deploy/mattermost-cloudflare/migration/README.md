@@ -1,8 +1,8 @@
 # Incumbent Mattermost data move
 
-Use this procedure from the reviewed clean fork `origin/main` after the migration operator and release owner explicitly authorize the step. The two application instances must never accept writes concurrently. The final destination is PlanetScale osaid-mm/main and the private R2 bucket `osaid-mattermost-uploads`. The app starts with the incumbent Zapto SiteURL and the identical `SqlSettings.AtRestEncryptKey`, supplied only through the approved protected secret mechanism. Verify key equality privately before starting the target.
+Use this procedure from the reviewed clean fork `origin/main` after the migration operator and release owner explicitly authorize the step. The two application instances must never accept writes concurrently. The final destination is PlanetScale osaid-mm/main and the private R2 bucket `osaid-mattermost-uploads`. Set the app SiteURL to `https://mm.osaid.io` and preserve the identical `SqlSettings.AtRestEncryptKey`, supplied only through the approved protected secret mechanism. Verify key equality privately before starting the target.
 
-The source is `osaichat-prod-db` and the `osaichat-prod-data` volume on the approved `ds@mgmweb.hopto.org` operator path. The current attachment driver is local with root `/mattermost/data/`. Keep its relative keys intact. Do not copy application logs, configurations, plugin binaries or other mounted volumes.
+The source is `osaichat-prod-db` and the `osaichat-prod-data` volume on the approved `ds@mgmweb.hopto.org` operator path. The current attachment driver is local with root `/mattermost/data/`. Keep its relative keys intact. Do not copy application logs, configurations or other mounted volumes. The reviewed signed image supplies the SSO and public-reader binaries. The incumbent data volume also contains an older uploaded bundle for each of those two plugin IDs. Keep those archives intact on the incumbent and exclude only those two exact keys from R2 so the target cannot load them from its file store before the signed image bundles.
 
 ## Rehearsal and staging
 
@@ -22,7 +22,7 @@ Keep only timing, aggregate counts and pass/fail after the rehearsal. Tear down 
 
 ## Final copy and decision
 
-Close both write ingresses, including existing WebSockets. The operator stops the incumbent application and any jobs or direct DB writers, confirms they are stopped, and keeps PostgreSQL online for the dump. Keep the new runtime stopped with no public routes. Start the freeze clock once writers stop. Agree the rollback cutoff before starting.
+Close all writer ingress, including existing WebSockets. The operator stops the incumbent application and any jobs or direct DB writers, confirms they are stopped, and keeps PostgreSQL online for the dump. Keep the new runtime stopped with no public routes. Start the freeze clock once writers stop. Agree the rollback cutoff before starting.
 
 Run the following on the approved host. `stage` is a fresh mode-0700 directory under the approved protected transfer location. Use Python 3.12 or later and AWS CLI v2. The source tar stream contains private file bytes.
 
@@ -31,6 +31,7 @@ set -eu
 umask 077
 python3 migrate.py capture "$stage" --db-wrapper "$PWD/source-db"
 mkdir -m 700 "$stage/files"
+./source-files --bundle-witness > "$stage/legacy-bundles.json"
 ./source-files > "$stage/files.tar"
 python3 - "$stage" <<'PY'
 from pathlib import Path
@@ -46,12 +47,13 @@ try:
 except (OSError, ValueError, tarfile.TarError):
     sys.exit("Protected attachment archive validation failed.")
 PY
-python3 migrate.py transfer-r2 "$stage" --source-files "$stage/files"
+python3 migrate.py transfer-r2 "$stage" --source-files "$stage/files" \
+  --bundle-witness "$stage/legacy-bundles.json"
 python3 migrate.py restore "$stage" --target-db mattermost --target-role mattermost_app
 ```
 
-The snapshot witness covers table counts, sorted row fingerprints and attachment references under the exact snapshot read by `pg_dump`. It includes users, posts, private memberships, sessions, OAuth rows and plugin KV without displaying their contents. The archive restores DDL and data in one transaction. File verification checks every relative key in both directions, downloads every object and checks full SHA-256 values, and rejects any active attachment missing its original bytes. Review any reported missing derivatives or deleted-file references privately with the incumbent operator before proceeding. R2 transfer overwrites source keys on retry and refuses unknown extras. If a DB restore has committed, re-run `verify-db` with the same target service, `--target-db mattermost --target-role mattermost_app`. A retry of the restore itself requires an explicitly reset empty target and an approved clean checkpoint.
+The snapshot witness covers table counts, sorted row fingerprints and attachment references under the exact snapshot read by `pg_dump`. It includes users, posts, private memberships, sessions, OAuth rows and plugin KV without displaying their contents. The archive restores DDL and data in one transaction. File verification checks every relative key in both directions, downloads every object and checks full SHA-256 values, and rejects any active attachment missing its original bytes. Review any reported missing derivatives or deleted-file references privately with the incumbent operator before proceeding. The private bundle witness pins each exact legacy key, expected size and source SHA-256. Transfer rechecks the plugin IDs and pin values, refuses any other plugin file, and verifies all remaining keys including dynamically uploaded content. The observed launch baseline was six profile images and four brand images. Verify those classes and their app reads as well as both signed plugin versions and plugin KV behavior. R2 transfer overwrites source keys on retry and refuses unknown extras. If a DB restore has committed, re-run `verify-db` with the same target service, `--target-db mattermost --target-role mattermost_app`. A retry of the restore itself requires an explicitly reset empty target and an approved clean checkpoint.
 
-Record stage times, counts and pass/fail only. Treat the full final copy duration as unmeasured pending approved rehearsal, and stay inside the agreed rollback cutoff. Bring up the target behind the private barrier and verify history, file readability, permission boundaries, media and both user-facing origins against the already approved acceptance procedure. Keep the incumbent frozen until the release owner authorizes public admission.
+Record stage times, counts and pass/fail only. Treat the full final copy duration as unmeasured pending approved rehearsal, and stay inside the agreed rollback cutoff. Bring up the target behind the private barrier and verify history, file readability, permission boundaries, media and the canonical origin against the already approved acceptance procedure. Keep the incumbent frozen until the release owner authorizes public admission.
 
 If any checkpoint fails before admission, close the new runtime and restore the exact original ingress and incumbent writer. Both incumbent stores stay in place. After the new runtime takes user writes, close both ingresses and preserve both stores if rollback is needed. Resume a writer only after the owner approves reconciliation. Use the protected artifact retention and disposal procedure; preserve no artifacts in the repo.

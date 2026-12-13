@@ -4,10 +4,11 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import subprocess
+import tarfile
 import sys
 import tempfile
 
@@ -32,6 +33,12 @@ SELECT json_build_array(path, thumbnailpath, previewpath, deleteat = 0)
 FROM public.fileinfo ORDER BY id COLLATE "C";
 """
 PSQL = ("psql", "-XAtq", "-w", "-v", "ON_ERROR_STOP=1")
+LEGACY_BUNDLES = {
+    "org.osaidefense.sso": 7_061_327,
+    "org.osaidefense.public-reader": 7_124_541,
+}
+LEGACY_KEYS = {f"plugins/{plugin}.tar.gz": plugin for plugin in LEGACY_BUNDLES}
+
 
 
 def command(*args, **kwargs):
@@ -138,14 +145,56 @@ def verify_files(directory, source, destination):
           f"active_derivatives_missing={derivatives}")
 
 
-def transfer(directory, root):
+def bundle_witness(root, files):
+    keys = {key for key in files if key == "plugins" or key.startswith("plugins/")}
+    if keys != LEGACY_KEYS.keys():
+        raise ValueError("stored plugin inventory differs from the two approved archives")
+    witness = {}
+    for key, plugin in LEGACY_KEYS.items():
+        path = root / key
+        size = path.stat().st_size
+        if size != LEGACY_BUNDLES[plugin]:
+            raise ValueError("stored plugin bundle size changed")
+        try:
+            with tarfile.open(path, "r:gz") as archive:
+                metadata = [entry for entry in archive
+                            if PurePosixPath(entry.name).name == "plugin.json"
+                            and len(PurePosixPath(entry.name).parts) <= 2]
+                if len(metadata) != 1 or not metadata[0].isfile() or metadata[0].size > 65536:
+                    raise ValueError("stored plugin bundle metadata differs")
+                with archive.extractfile(metadata[0]) as stream:
+                    plugin_id = json.load(stream).get("id")
+        except (tarfile.TarError, EOFError, AttributeError):
+            raise ValueError("stored plugin bundle metadata could not be verified") from None
+        if plugin_id != plugin:
+            raise ValueError("stored plugin bundle ID differs")
+        witness[key] = {"size": size, "sha256": files[key]}
+    return witness
+
+
+def transfer_files(root, files, witness_path):
+    if witness_path is None:
+        if any(key == "plugins" or key.startswith("plugins/") for key in files):
+            raise ValueError("stored plugin bundles require the approved private witness")
+        return files, []
+    if not stat.S_ISREG(witness_path.lstat().st_mode) or witness_path.stat().st_mode & 0o077:
+        raise ValueError("stored plugin witness must be a private regular file")
+    approved = json.loads(witness_path.read_text())
+    if approved != bundle_witness(root, files):
+        raise ValueError("stored plugin bundle hashes differ from the approved snapshot")
+    return ({key: digest for key, digest in files.items() if key not in LEGACY_KEYS},
+            [arg for key in LEGACY_KEYS for arg in ("--exclude", key)])
+
+
+def transfer(directory, root, witness_path):
     bucket = "osaid-mattermost-uploads"
     endpoint = os.environ.get("OSAI_MM_MIGRATION_R2_ENDPOINT")
     if not endpoint or not re.fullmatch(
         r"https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com", endpoint
     ):
         raise ValueError("invalid R2 account endpoint")
-    source = manifest(root)
+    full_source = manifest(root)
+    source, exclusions = transfer_files(root, full_source, witness_path)
     records = [r for r in json.loads((directory / "witness.json").read_text())
                if len(r) == 4]
     check_references(records, source)
@@ -160,14 +209,14 @@ def transfer(directory, root):
         raise ValueError("destination bucket contains extra keys; review privately before removal")
     uri = f"s3://{bucket}/"
     command(*aws, "s3", "cp", str(root), uri, "--recursive", "--no-follow-symlinks",
-            "--only-show-errors", stdout=subprocess.DEVNULL)
+            "--only-show-errors", *exclusions, stdout=subprocess.DEVNULL)
     if keys() != source.keys():
         raise ValueError("uploaded R2 key set differs")
     with tempfile.TemporaryDirectory(dir=directory) as copied:
         command(*aws, "s3", "cp", uri, copied, "--recursive", "--only-show-errors",
                 stdout=subprocess.DEVNULL)
         verify_files(directory, source, manifest(Path(copied)))
-    if source != manifest(root):
+    if full_source != manifest(root):
         raise ValueError("staged source files changed during transfer")
 
 
@@ -176,6 +225,7 @@ def main():
     parser.add_argument("action", choices=("capture", "restore", "verify-db", "verify-files", "transfer-r2"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--db-wrapper", help="private executable accepting psql, pg_dump or pg_restore")
+    parser.add_argument("--bundle-witness", type=Path)
     parser.add_argument("--target-db")
     parser.add_argument("--target-role")
     parser.add_argument("--source-files", type=Path)
@@ -222,7 +272,7 @@ def main():
     elif args.action == "verify-files":
         verify_files(directory, manifest(args.source_files), manifest(args.destination_files))
     else:
-        transfer(directory, args.source_files)
+        transfer(directory, args.source_files, args.bundle_witness)
     print(f"{args.action}: passed")
 
 

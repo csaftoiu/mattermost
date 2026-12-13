@@ -69,4 +69,67 @@ printf changed > "$work/roundtrip/team/path/sample"
 if python3 "$here/migrate.py" verify-files "$work/stage" --source-files "$work/files" --destination-files "$work/roundtrip"; then
   exit 1
 fi
+python3 - "$here" "$work" <<'PYTHON'
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+
+sys.path.insert(0, sys.argv[1])
+from migrate import LEGACY_KEYS, LEGACY_BUNDLES, bundle_witness, manifest, transfer_files
+
+work = Path(sys.argv[2])
+root = work / "files"
+(root / "plugins").mkdir()
+upload = root / "team" / "path" / "dynamic.tar.gz"
+upload.write_bytes(b"synthetic user content")
+
+
+def bundle(file, plugin, size):
+    with tarfile.open(file, "w:gz") as archive:
+        data = json.dumps({"id": plugin}).encode()
+        info = tarfile.TarInfo("plugin.json")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+    with file.open("r+b") as output:
+        output.truncate(size)
+
+
+def rejected(witness, phrase):
+    try:
+        transfer_files(root, manifest(root), witness)
+    except ValueError as error:
+        assert phrase in str(error), error
+    else:
+        raise AssertionError(f"expected rejection: {phrase}")
+
+
+for key, plugin in LEGACY_KEYS.items():
+    bundle(root / key, plugin, LEGACY_BUNDLES[plugin])
+witness = work / "bundle-witness.json"
+witness.write_text(json.dumps(bundle_witness(root, manifest(root))))
+data, flags = transfer_files(root, manifest(root), witness)
+assert set(data) == {"team/path/sample", "team/path/dynamic.tar.gz"}
+assert flags[::2] == ["--exclude", "--exclude"]
+assert set(flags[1::2]) == LEGACY_KEYS.keys()
+
+rejected(None, "require the approved private witness")
+extra = root / "plugins" / "unknown.tar.gz"
+extra.write_bytes(b"extra archived plugin")
+rejected(witness, "inventory differs")
+extra.unlink()
+key, plugin = next(iter(LEGACY_KEYS.items()))
+bundle(root / key, "org.synthetic.wrong", LEGACY_BUNDLES[plugin])
+rejected(witness, "ID differs")
+bundle(root / key, plugin, LEGACY_BUNDLES[plugin] - 1)
+rejected(witness, "size changed")
+bundle(root / key, plugin, LEGACY_BUNDLES[plugin])
+pins = bundle_witness(root, manifest(root))
+pins[key]["sha256"] = "0" * 64
+witness.write_text(json.dumps(pins))
+rejected(witness, "hashes differ")
+assert upload.is_file() and all((root / key).is_file() for key in LEGACY_KEYS)
+print("Exact bundle exclusion, archive drift rejection, and dynamic upload passed")
+PYTHON
 echo 'Synthetic PG16 to PG18, file bytes, and fail-closed checks passed'
