@@ -185,6 +185,8 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.setNickname(w, r, userID)
 	case "/api/v1/profiles":
 		p.profiles(w, r)
+	case "/api/v1/grant":
+		p.grant(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -302,8 +304,8 @@ type profile struct {
 	Active      bool   `json:"active"`
 }
 
-// profiles lets the trusted forum and website clients pull name and status changes.
-func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
+// client authenticates a trusted site's back-channel call (Basic client id and secret).
+func (p *Plugin) client(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id, secret, ok := r.BasicAuth()
 	allowed := false
 	for _, a := range strings.Split(p.config().ProfileClientIDs, ",") {
@@ -319,6 +321,38 @@ func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		w.Header().Set("WWW-Authenticate", `Basic realm="osai"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}
+	return id, allowed
+}
+
+// grant tells a site, once, which browser session stands behind the
+// prompt=none authorization it just redeemed (by its state).
+func (p *Plugin) grant(w http.ResponseWriter, r *http.Request) {
+	id, ok := p.client(w, r)
+	if !ok {
+		return
+	}
+	g, found, err := p.grantFor(id, r.URL.Query().Get("state"))
+	if err != nil {
+		http.Error(w, "grant lookup failed", http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, map[string]string{"grant": g.Grant, "mm_user_id": g.UserID})
+}
+
+type endedEntry struct {
+	Grant string `json:"grant"`
+	endedGrant
+}
+
+// profiles lets the trusted clients pull name and status changes, and the
+// browser sessions (grants) that ended.
+func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
+	if _, ok := p.client(w, r); !ok {
 		return
 	}
 	since, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
@@ -327,6 +361,18 @@ func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []profile{}
 	cursor := since
+	ended, _, err := p.endedGrants()
+	if err != nil {
+		http.Error(w, "ended session record failed", http.StatusInternalServerError)
+		return
+	}
+	endedOut := []endedEntry{}
+	for grant, e := range ended {
+		if e.At >= since {
+			endedOut = append(endedOut, endedEntry{grant, e})
+			cursor = max(cursor, e.At)
+		}
+	}
 	for page := 0; ; page++ {
 		users, appErr := p.API.GetUsers(&model.UserGetOptions{Page: page, PerPage: 200})
 		if appErr != nil {
@@ -338,15 +384,13 @@ func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			out = append(out, profile{u.Id, u.Username, DisplayName(u), u.DeleteAt == 0})
-			if u.UpdateAt > cursor {
-				cursor = u.UpdateAt
-			}
+			cursor = max(cursor, u.UpdateAt)
 		}
 		if len(users) < 200 {
 			break
 		}
 	}
-	writeJSON(w, map[string]any{"cursor": cursor, "users": out})
+	writeJSON(w, map[string]any{"cursor": cursor, "users": out, "ended_sessions": endedOut})
 }
 
 var accountPage = template.Must(template.ParseFS(assets, "assets/account.html"))

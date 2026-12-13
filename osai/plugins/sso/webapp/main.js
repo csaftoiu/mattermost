@@ -4,7 +4,8 @@
 // 2. A native chat "Log out" runs the sign-out trip so the forum and website sign out too
 //    (via the osai_signout cookie; see below).
 // 3. Adds "Account (all OSAI sites)" to the main menu.
-// Skipped in the desktop app, where links to other hosts open the system browser.
+// Skipped in the desktop app, where links to other hosts open the system browser,
+// and on the shared-authentication host (contract section 7), which has no trip.
 (function () {
     var ID = 'org.osaidefense.sso';
     var BASE = '/plugins/' + ID;
@@ -19,7 +20,9 @@
         registry.registerMainMenuAction('Account (all OSAI sites)', function () {
             window.location.assign(BASE + '/account');
         });
-        if (inDesktopApp()) {
+        // On the shared-authentication host (marked by the edge's nav.js) sign-in
+        // and sign-out are handled there; the legacy trip below must not run.
+        if (window.osaiSharedAuth || inDesktopApp()) {
             return;
         }
         var SIGNOUT = 'osai_signout';

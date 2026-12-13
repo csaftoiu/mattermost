@@ -82,46 +82,46 @@ Settings: OSAI_CHAT_URL (CHAT), OSAI_CHAT_BACKEND_URL (CHAT_BACKEND), OSAI_FORUM
 OSAI_ROCKET_URL (only once Rocket.Chat is in the trip), OSAI_ADMIN_MM_ID (the one Mattermost user id that
 gets admin on the site; omit if the site grants no admin through sign-in).
 
-## 7. Shared authentication on osaid.io (v2)
+## 7. Shared authentication on osaid.io (v3)
 
-The new browser entry points are `https://auth.osaid.io/sso/signin`,
-`/sso/signup`, `/sso/signout` and `/sso/account`. The auth host redirects
-these exact paths to the corresponding `https://mm.osaid.io/sso/v2/<action>`;
-its root opens the shared account. Mattermost owns the only provider session.
-Its native browser sign-in, signup and sign-out hooks use v2 on the new host.
+Sections 0-6 describe the retired legacy hosts. On osaid.io there is no trip:
+each site signs itself in only when the browser is on it.
 
-The plugin sends one top-level request at a time to
-`https://forum.osaid.io`, `https://osaid.io`, and `https://chat.osaid.io`,
-in that order. On each host it calls `/auth/osai/login` or
-`/auth/osai/logout`. The app uses the exact supplied short continuation on
-`https://mm.osaid.io/sso/v2/next` after completing its local operation.
-The provider's encrypted, host-only continuation cookie expires after
-ten minutes. The exact final return URL stays in that cookie, including
-its original path, query and fragment. Mattermost authorizes users at
-`/oauth/authorize` and serves the existing OAuth token and profile APIs.
-Each new app uses its own exact registered callback. Rocket's native callback
-is `https://chat.osaid.io/_oauth/osai`.
+Origins: MM=https://mm.osaid.io (the only provider, the only sign-up),
+FORUM=https://forum.osaid.io, WWW=https://osaid.io, ROCKET=https://chat.osaid.io;
+the plugin's `V2*Origin` settings, which must all share MM's parent domain.
 
-Configure `LegacyChatOrigin` explicitly before changing Mattermost's
-canonical `SiteURL`. Keep the old vhosts, callbacks, and host-only sessions.
-Configure both provider hosts as exact WebSocket origins by setting
-`AllowCorsFrom` to the other host; Mattermost includes the canonical
-`SiteURL` in its WebSocket allowlist. Verify both logins and WebSockets with
-the same preserved Host and HTTPS forwarding that production will use.
+Links every site renders: `https://auth.osaid.io/sso/{signin,signup,signout,account}?return=<exact URL>`
+(auth.osaid.io 302s to `MM/sso/v2/<action>`, query kept). Return check as in section 0 on
+the four origins; returns into the form itself fall back to `MM/`.
 
-Install the plugin with all four `V2*Origin` values empty until each new
-app completes sign-in and server-side sign-out in a private bench. Install
-each dedicated OAuth client and add the needed client IDs to the profile
-allowlist before publishing the shared auth routes. Enable all four v2
-origins together with `LegacyChatOrigin`, then admit traffic. If a
-dependency fails during rollout, close public auth ingress and clear the four
-v2 settings together; leave the legacy provider and registrations in service.
-
-At the single-Rocket canonical cutover, remove only `RocketOrigin` from the
-legacy trip. Old shared logout continues to cover old Mattermost, Forum and
-Website. V2 logout covers all four new sites. Public old Rocket links may
-redirect to the new host; never redirect an in-flight legacy OAuth callback
-or forward its code or state.
+- Sign in / create account: one form, served by the MM edge Worker at `MM/sso/v2/signin`
+  and `/signup` (toggle in place). It posts to Mattermost's own `/api/v4/users/login` and
+  `/api/v4/users`, then opens `MM/sso/v2/signin?return=R`, which (with a session) 302s to R.
+  Mattermost's own `/login` and `/signup_user_complete` lead to the same form, keeping
+  `redirect_to`. MFA is asked when Mattermost requires it; password recovery stays stock.
+- Sign out: `MM/sso/v2/signout?return=R` and Mattermost's native "Log out" (the edge sends
+  `POST /api/v4/users/logout` to the plugin) record the ended browser session, revoke it,
+  clear Mattermost's cookies and the hint, then 302 R / answer `{"status":"OK"}`.
+- Hint `osai_s`: random value, `Domain=<parent>`, Secure, Lax, readable by pages; set while
+  this browser has a Mattermost session, cleared when the plugin sees none. It authorizes
+  nothing. Sites use a new or missing value only as the cue to ask Mattermost, once per value.
+- Status: `GET MM/sso/v2/session`, credentialed CORS for the exact site origins, `Vary: Origin`,
+  `no-store`: `{"signed_in":true,"mm_user_id","username","display_name"}` or `{"signed_in":false}`.
+- Silent sign-in: `MM/oauth/authorize?<standard params>&prompt=none` (or `MM/sso/v2/authorize`).
+  With a session: 302 to the standard endpoint without `prompt` (trusted client, code at once).
+  Without: 302 `<redirect_uri>?error=login_required&state=<state>`, never a page. The
+  `redirect_uri` must be one of the client's registered callbacks on a shared origin, else 400.
+  A click-started sign-in is `auth.osaid.io/sso/signin?return=<SITE/auth/osai/login?return=R>`:
+  after the form, the site's login starts a fresh state and uses the silent form.
+- Grant: when a silent authorization passes, Mattermost keeps (client, state) -> grant for
+  600 s. `GET MM/plugins/org.osaidefense.sso/api/v1/grant?state=<state>` (Basic client id and
+  secret, client in `ProfileClientIDs`) answers `{"grant","mm_user_id"}` once; 404 when unknown,
+  expired, or its Mattermost session has ended. Grant: 22 characters base64url.
+- Profile feed (section 5) adds `"ended_sessions":[{"grant","mm_user_id","at"}]`: browser
+  sessions ended by shared or native sign-out (recorded before the revocation, kept 30 days).
+  Sites end exactly the local sessions holding that grant; `active:false` ends all of a user's
+  sessions. Not reported (no Mattermost hook): expiry, admin revoke-all, password change.
 
 ### Private client registration and release sequence
 

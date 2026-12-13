@@ -1,5 +1,10 @@
+import { formPage, formPolicy, formRedirect, formScript, navScript } from "./signin.mjs";
+
 const ssoPlugin = "/plugins/org.osaidefense.sso";
 const readerPlugin = "/plugins/org.osaidefense.public-reader";
+const formModes = {
+  "/sso/signin": "signin", "/sso/signup": "signup", "/sso/v2/signin": "signin", "/sso/v2/signup": "signup",
+};
 
 function redirect(location) {
   return new Response(null, {
@@ -15,7 +20,48 @@ function unavailable() {
   });
 }
 
-export async function routeRequest(request, env, forward) {
+function hasSession(headers) {
+  return (headers.get("Cookie") ?? "").split(/;\s*/)
+    .some((part) => part.startsWith("MMAUTHTOKEN=") && part.length > "MMAUTHTOKEN=".length);
+}
+
+function staticResponse(body, type, cache, extra = {}) {
+  return new Response(body, { headers: { "Content-Type": type, "Cache-Control": cache, ...extra } });
+}
+
+// Shared sign-in pieces answered at the edge on the canonical host. Returns
+// null when the request goes on to Mattermost.
+function edgeResponse(url, request, assets, warm) {
+  if (formModes[url.pathname] && request.method === "POST") {
+    // The form only posts here if its script never ran; drop the body unread.
+    return redirect(url.pathname + url.search);
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (url.pathname === "/login" || url.pathname === "/signup_user_complete") {
+    return redirect(formRedirect(url));
+  }
+  const mode = formModes[url.pathname];
+  if (mode && !hasSession(request.headers)) {
+    // Start Mattermost while the person types.
+    warm();
+    return staticResponse(formPage(mode), "text/html; charset=utf-8", "no-store", {
+      "Content-Security-Policy": formPolicy, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    });
+  }
+  switch (url.pathname) {
+    case "/sso/v2/form.js":
+      return staticResponse(formScript, "text/javascript; charset=utf-8", "public, max-age=300");
+    case "/sso/v2/nav.js":
+      return staticResponse(navScript, "text/javascript; charset=utf-8", "public, max-age=300");
+    case "/sso/v2/fonts/public-sans.woff2":
+      return staticResponse(assets.publicSans, "font/woff2", "public, max-age=31536000, immutable");
+    case "/sso/v2/fonts/source-serif-4.woff2":
+      return staticResponse(assets.sourceSerif, "font/woff2", "public, max-age=31536000, immutable");
+  }
+  return null;
+}
+
+export async function routeRequest(request, env, forward, assets = {}, waitUntil = () => {}) {
   const url = new URL(request.url);
   if (url.origin !== env.OSAI_MM_ORIGIN && url.origin !== env.OSAI_MM_LEGACY_ORIGIN) {
     return new Response(null, { status: 421 });
@@ -23,19 +69,32 @@ export async function routeRequest(request, env, forward) {
   if (!env.OSAI_MM_CONFIG_JSON) {
     return unavailable();
   }
+  const canonical = url.origin === env.OSAI_MM_ORIGIN;
+  if (canonical) {
+    const edge = edgeResponse(url, request, assets, () => waitUntil(
+      forward(new Request(new URL("/api/v4/system/ping", url))).then((r) => r.body?.cancel(), () => {}),
+    ));
+    if (edge) return edge;
+  }
   const headers = new Headers(request.headers);
   const browserRead = request.method === "GET" || request.method === "HEAD";
   if (url.pathname === "/" && browserRead) {
     const cookie = (headers.get("Cookie") ?? "").split(/;\s*/);
-    if (cookie.includes("osai_signout=1")) {
+    if (!canonical && cookie.includes("osai_signout=1")) {
       return redirect("/sso/signout");
     }
-    if (!cookie.some((part) => part.startsWith("MMAUTHTOKEN=") && part.length > "MMAUTHTOKEN=".length)) {
+    if (!hasSession(headers)) {
       return redirect("/public/");
     }
   }
 
-  if (url.pathname.startsWith("/sso/")) {
+  if (canonical && browserRead && url.pathname === "/oauth/authorize" && url.searchParams.get("prompt") === "none") {
+    // prompt=none: answered by the SSO plugin, never a login page.
+    url.pathname = ssoPlugin + "/v2/authorize";
+  } else if (canonical && request.method === "POST" && url.pathname === "/api/v4/users/logout") {
+    // Mattermost's own "Log out" is a shared sign-out.
+    url.pathname = ssoPlugin + "/v2/api/v1/logout";
+  } else if (url.pathname.startsWith("/sso/")) {
     url.pathname = ssoPlugin + url.pathname.slice("/sso".length);
   } else if (url.pathname === "/public" || url.pathname.startsWith("/public/")) {
     url.pathname = readerPlugin + (url.pathname.slice("/public".length) || "/");
@@ -66,6 +125,7 @@ export async function routeRequest(request, env, forward) {
     if (browserRead && response.headers.get("Content-Type")?.startsWith("text/html")) {
       return new HTMLRewriter().on("head", {
         element(head) {
+          if (canonical) head.prepend('<script src="/sso/v2/nav.js"></script>', { html: true });
           head.append('<link rel="stylesheet" href="/sso/theme.css">', { html: true });
         },
       }).transform(response);

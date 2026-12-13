@@ -2,7 +2,7 @@
   "id": "org.osaidefense.sso",
   "name": "OSAI Defense sign-in",
   "description": "One sign-in across the OSAI Defense website, forum and chat; OSAI Defense look.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "min_server_version": "11.7.0",
   "server": {
     "executables": {

@@ -1,17 +1,14 @@
 package main
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,20 +16,21 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
+// Shared authentication on the canonical hosts (contract section 7).
+// The sign-in form itself is served by the Mattermost edge Worker; this
+// plugin completes it, ends sessions, answers status and prompt=none, and
+// owns the shared hint cookie. No site is visited on another site's behalf.
 const (
-	v2Base       = "/sso/v2"
-	v2Cookie     = "__Host-osai-sso-v2"
-	v2MaxAge     = 600
-	v2KeyPurpose = "osai-sso-v2-browser-continuation"
+	v2Base = "/sso/v2"
+	// hintCookie is a random, non-authorizing hint on the parent domain: present
+	// while this browser has a Mattermost session. Sites only use it to decide
+	// when to ask Mattermost; it is never proof of anything.
+	hintCookie  = "osai_s"
+	grantPrefix = "v2:grant:"
+	grantTTL    = 600
+	endedKey    = "v2:ended"
+	endedTTL    = 30 * 24 * time.Hour
 )
-
-type v2Flow struct {
-	Return string
-	Action string
-	State  string
-	Hop    int
-	Until  int64
-}
 
 func (c *configuration) v2Origins() []string {
 	return []string{c.V2ForumOrigin, c.V2WWWOrigin, c.V2RocketOrigin}
@@ -59,89 +57,63 @@ func (c *configuration) validateV2() error {
 		}
 		seen[origin] = true
 	}
+	if c.hintDomain() == "" {
+		return errors.New("shared authentication origins must share the Mattermost host's parent domain")
+	}
 	return nil
 }
 
+// hintDomain is the Mattermost host minus its first label, provided every
+// shared origin is that domain or one of its subdomains.
+func (c *configuration) hintDomain() string {
+	host := strings.TrimPrefix(c.V2ChatOrigin, "https://")
+	_, parent, ok := strings.Cut(host, ".")
+	if !ok || strings.Contains(parent, ":") || !strings.Contains(parent, ".") {
+		return ""
+	}
+	for _, origin := range c.v2Origins() {
+		h := strings.TrimPrefix(origin, "https://")
+		if h != parent && !strings.HasSuffix(h, "."+parent) {
+			return ""
+		}
+	}
+	return parent
+}
+
+// v2Return accepts an absolute https URL on one of the four shared origins
+// (or a Mattermost-relative path). Returns into the sign-in form itself fall
+// back to Mattermost's root so no completion can loop.
 func (c *configuration) v2Return(raw string) string {
+	fallback := c.V2ChatOrigin + "/"
 	if len(raw) > maxReturnLen || strings.ContainsAny(raw, "\\") || strings.ContainsFunc(raw, func(r rune) bool {
 		return r < 32 || r == 127
 	}) {
-		return c.V2ChatOrigin + "/"
+		return fallback
 	}
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
 		raw = c.V2ChatOrigin + raw
 	}
 	u, err := url.Parse(raw)
-	if err == nil && u.Scheme == "https" && u.User == nil && u.Opaque == "" && u.Host != "" {
-		for _, origin := range append(c.v2Origins(), c.V2ChatOrigin) {
-			if origin == "https://"+strings.ToLower(u.Host) && (raw == origin || strings.HasPrefix(strings.ToLower(raw), origin+"/")) {
-				return raw
-			}
-		}
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.Host == "" {
+		return fallback
 	}
-	return c.V2ChatOrigin + "/"
+	origin := "https://" + strings.ToLower(u.Host)
+	if !slices.Contains(append(c.v2Origins(), c.V2ChatOrigin), origin) ||
+		(raw != origin && !strings.HasPrefix(strings.ToLower(raw), origin+"/")) {
+		return fallback
+	}
+	if origin == c.V2ChatOrigin && isSigninPath(u.Path) {
+		return fallback
+	}
+	return raw
 }
 
-func (p *Plugin) v2Cipher() (cipher.AEAD, error) {
-	material := p.API.GetConfig().SqlSettings.AtRestEncryptKey
-	if material == nil || len(*material) < 32 {
-		return nil, errors.New("Mattermost encryption key is unavailable")
+func isSigninPath(path string) bool {
+	switch strings.TrimSuffix(path, "/") {
+	case "/login", "/signup_user_complete", "/sso/signin", "/sso/signup", v2Base + "/signin", v2Base + "/signup":
+		return true
 	}
-	key, err := hkdf.Key(sha256.New, []byte(*material), nil, v2KeyPurpose, 32)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-func (p *Plugin) v2WriteFlow(w http.ResponseWriter, cfg *configuration, flow v2Flow) bool {
-	aead, err := p.v2Cipher()
-	if err != nil {
-		http.Error(w, "shared authentication is unavailable", http.StatusServiceUnavailable)
-		return false
-	}
-	body, err := json.Marshal(flow)
-	if err != nil {
-		http.Error(w, "shared authentication is unavailable", http.StatusServiceUnavailable)
-		return false
-	}
-	nonce := make([]byte, aead.NonceSize())
-	rand.Read(nonce)
-	sealed := aead.Seal(nonce, nonce, body, []byte(cfg.V2ChatOrigin))
-	remaining := int(time.Until(time.Unix(flow.Until, 0)).Seconds())
-	if remaining < 1 {
-		http.Error(w, "shared authentication expired", http.StatusBadRequest)
-		return false
-	}
-	setCookie(w, v2Cookie, base64.RawURLEncoding.EncodeToString(sealed), remaining, true)
-	return true
-}
-
-func (p *Plugin) v2ReadFlow(r *http.Request, cfg *configuration) (v2Flow, bool) {
-	var flow v2Flow
-	cookie, cookieErr := r.Cookie(v2Cookie)
-	if cookieErr != nil || len(cookie.Value) > 4000 {
-		return flow, false
-	}
-	aead, err := p.v2Cipher()
-	if err != nil {
-		return flow, false
-	}
-	sealed, err := base64.RawURLEncoding.DecodeString(cookie.Value)
-	if err != nil || len(sealed) < aead.NonceSize() {
-		return flow, false
-	}
-	nonce, body := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
-	plain, err := aead.Open(nil, nonce, body, []byte(cfg.V2ChatOrigin))
-	if err != nil || json.Unmarshal(plain, &flow) != nil || flow.Until <= time.Now().Unix() ||
-		(flow.Action != "login" && flow.Action != "logout") || flow.Hop < 0 || flow.Hop > len(cfg.v2Origins()) {
-		return v2Flow{}, false
-	}
-	return flow, true
+	return false
 }
 
 func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Request, userID string) bool {
@@ -157,7 +129,7 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 		return explicit
 	}
 	switch requestPath {
-	case "signin", "signup", "continue", "signout", "account", "next", "api/v1/status":
+	case "signin", "signup", "signout", "account", "session", "authorize", "api/v1/status", "api/v1/logout":
 	default:
 		if explicit {
 			http.NotFound(w, r)
@@ -166,6 +138,20 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 	}
 	noStore(w)
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if requestPath == "api/v1/logout" {
+		// The edge routes Mattermost's own POST /api/v4/users/logout here, so a
+		// native "Log out" is a shared sign-out. Mattermost only passes the user
+		// on a POST that carried the session's CSRF token (or a bearer token).
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, "method", http.StatusMethodNotAllowed)
+			return true
+		}
+		if p.v2EndSession(c, w, userID) {
+			writeJSON(w, map[string]string{"status": "OK"})
+		}
+		return true
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method", http.StatusMethodNotAllowed)
@@ -177,120 +163,255 @@ func (p *Plugin) serveV2(c *plugin.Context, w http.ResponseWriter, r *http.Reque
 	ret := cfg.v2Return(r.URL.Query().Get("return"))
 	switch requestPath {
 	case "signin", "signup":
-		flow := newV2Flow(ret, "login")
-		if userID == "" {
-			if p.v2WriteFlow(w, cfg, flow) {
-				page := "/login"
-				if requestPath == "signup" {
-					page = "/signup_user_complete"
-				}
-				http.Redirect(w, r, cfg.V2ChatOrigin+page, http.StatusFound)
-			}
-		} else {
-			p.markChained(c.SessionId)
-			p.v2Advance(w, r, cfg, flow)
+		if userID != "" {
+			p.v2SetHint(w, r, cfg)
+			http.Redirect(w, r, ret, http.StatusFound)
+			return true
 		}
-	case "continue":
-		p.v2Continue(c, w, r, cfg, userID, ret)
+		if _, err := r.Cookie(model.SessionCookieToken); err != nil {
+			// The edge serves the form whenever no session cookie is sent.
+			http.Error(w, "the sign-in form is served by the Mattermost edge", http.StatusNotFound)
+			return true
+		}
+		// A stale session cookie: drop it so the edge serves the form.
+		p.v2ClearCookies(w, cfg)
+		http.Redirect(w, r, cfg.V2ChatOrigin+v2Base+"/"+requestPath+"?return="+url.QueryEscape(ret), http.StatusFound)
 	case "signout":
-		if c.SessionId != "" {
-			if err := p.API.RevokeSession(c.SessionId); err != nil {
-				p.API.LogError("shared sign-out could not revoke Mattermost session")
-				http.Error(w, "could not revoke Mattermost session", http.StatusServiceUnavailable)
-				break
-			}
-			_ = p.API.KVDelete(chainedKey + c.SessionId)
+		if p.v2EndSession(c, w, userID) {
+			http.Redirect(w, r, ret, http.StatusFound)
 		}
-		setCookie(w, model.SessionCookieToken, "", -1, true)
-		setCookie(w, model.SessionCookieUser, "", -1, false)
-		setCookie(w, model.SessionCookieCsrf, "", -1, false)
-		setCookie(w, signoutCookie, "", -1, false)
-		p.v2Advance(w, r, cfg, newV2Flow(ret, "logout"))
 	case "account":
 		p.renderAccount(w, r, userID, cfg.V2ChatOrigin, v2Base, cfg.V2ForumOrigin, cfg.V2WWWOrigin, cfg.V2RocketOrigin)
-	case "api/v1/status":
-		flow, ok := p.v2ReadFlow(r, cfg)
-		p.writeStatus(c, w, userID, true, ok && flow.Action == "login" && flow.Hop == 0)
-	case "next":
-		flow, ok := p.v2ReadFlow(r, cfg)
-		if !ok || flow.Hop == 0 || flow.State == "" || subtle.ConstantTimeCompare([]byte(flow.State), []byte(r.URL.Query().Get("state"))) != 1 ||
-			(flow.Action == "login" && userID == "") {
-			http.Error(w, "shared authentication continuation is invalid or expired", http.StatusBadRequest)
-			break
-		}
-		p.v2Advance(w, r, cfg, flow)
+	case "session", "api/v1/status":
+		p.v2Session(w, r, cfg, userID)
+	case "authorize":
+		p.v2Authorize(w, r, cfg, userID, c.SessionId)
 	}
 	return true
 }
 
-func v2State() string {
-	nonce := make([]byte, 24)
-	rand.Read(nonce)
-	return base64.RawURLEncoding.EncodeToString(nonce)
-}
-
-func newV2Flow(ret, action string) v2Flow {
-	return v2Flow{Return: ret, Action: action, State: v2State(), Until: time.Now().Unix() + v2MaxAge}
-}
-
-func (p *Plugin) v2Continue(c *plugin.Context, w http.ResponseWriter, r *http.Request, cfg *configuration, userID, ret string) {
-	if _, err := r.Cookie(v2Cookie); err == nil {
-		flow, ok := p.v2ReadFlow(r, cfg)
-		if !ok {
-			http.Error(w, "shared authentication continuation is invalid or expired", http.StatusBadRequest)
+// v2Session answers the browser's shared state to the exact shared origins.
+func (p *Plugin) v2Session(w http.ResponseWriter, r *http.Request, cfg *configuration, userID string) {
+	w.Header().Add("Vary", "Origin")
+	if origin := r.Header.Get("Origin"); origin != "" && slices.Contains(cfg.v2Origins(), origin) {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	var user *model.User
+	if userID != "" {
+		if u, appErr := p.API.GetUser(userID); appErr == nil && u.DeleteAt == 0 {
+			user = u
+		} else if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+			http.Error(w, "user lookup failed", http.StatusServiceUnavailable)
 			return
 		}
-		if flow.Action == "login" && userID == "" {
-			http.Redirect(w, r, cfg.V2ChatOrigin+"/login", http.StatusFound)
-			return
-		}
-		if flow.Hop > 0 {
-			// A browser retry may arrive while the current app handoff is pending.
-			// Resume that hop with the same state and final return.
-			v2RedirectHop(w, r, cfg, flow)
-			return
-		}
-		p.markChained(c.SessionId)
-		p.v2Advance(w, r, cfg, flow)
+	}
+	if user == nil {
+		p.v2ClearHint(w, cfg)
+		writeJSON(w, map[string]bool{"signed_in": false})
 		return
 	}
-	if userID == "" || c.SessionId == "" {
-		http.Redirect(w, r, cfg.V2ChatOrigin+"/login", http.StatusFound)
-		return
-	}
-	// A fresh native login has no continuation cookie. Claim the existing
-	// per-session marker atomically so concurrent retries cannot restart it.
-	started, err := p.API.KVSetWithOptions(chainedKey+c.SessionId, []byte("1"), model.PluginKVSetOptions{
-		Atomic: true, ExpireInSeconds: chainedTTL,
+	p.v2SetHint(w, r, cfg)
+	writeJSON(w, map[string]any{
+		"signed_in": true, "mm_user_id": user.Id, "username": user.Username, "display_name": DisplayName(user),
 	})
-	if err != nil {
+}
+
+// v2Authorize gives Mattermost's OAuth authorize endpoint prompt=none
+// semantics: with a session it continues to the standard endpoint (trusted
+// clients get their code at once); without one it returns to the client's
+// registered callback with error=login_required and never shows a page.
+func (p *Plugin) v2Authorize(w http.ResponseWriter, r *http.Request, cfg *configuration, userID, sessionID string) {
+	q := r.URL.Query()
+	if q.Get("prompt") != "none" {
+		http.Error(w, "only prompt=none is served here", http.StatusBadRequest)
+		return
+	}
+	redirectURI := q.Get("redirect_uri")
+	app, appErr := p.API.GetOAuthApp(q.Get("client_id"))
+	target, err := url.Parse(redirectURI)
+	if appErr != nil || err != nil || !slices.Contains(app.CallbackUrls, redirectURI) ||
+		!slices.Contains(cfg.v2Origins(), target.Scheme+"://"+target.Host) {
+		http.Error(w, "unknown client or callback", http.StatusBadRequest)
+		return
+	}
+	failure := ""
+	if userID == "" {
+		failure = "login_required"
+	} else if u, appErr := p.API.GetUser(userID); appErr != nil || u.DeleteAt != 0 {
+		failure = "login_required"
+	} else if !app.IsTrusted {
+		failure = "consent_required"
+	}
+	if failure != "" {
+		if failure == "login_required" {
+			p.v2ClearHint(w, cfg)
+		}
+		values := target.Query()
+		values.Set("error", failure)
+		values.Set("state", q.Get("state"))
+		target.RawQuery = values.Encode()
+		target.Fragment = ""
+		http.Redirect(w, r, target.String(), http.StatusFound)
+		return
+	}
+	if err := p.rememberGrant(app.Id, q.Get("state"), userID, sessionID); err != nil {
+		p.API.LogError("shared authorization could not record its grant", "err", err.Error())
 		http.Error(w, "shared authentication is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if !started {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	p.v2Advance(w, r, cfg, newV2Flow(ret, "login"))
+	q.Del("prompt")
+	http.Redirect(w, r, cfg.V2ChatOrigin+"/oauth/authorize?"+q.Encode(), http.StatusFound)
 }
 
-func v2RedirectHop(w http.ResponseWriter, r *http.Request, cfg *configuration, flow v2Flow) {
-	next := cfg.V2ChatOrigin + v2Base + "/next?state=" + flow.State
-	target := cfg.v2Origins()[flow.Hop-1] + "/auth/osai/" + flow.Action + "?return=" + url.QueryEscape(next)
-	http.Redirect(w, r, target, http.StatusFound)
+// v2EndSession revokes this browser's Mattermost session, records the
+// sign-out for the profile feed (sites end that user's sessions), and clears
+// the Mattermost cookies and the shared hint.
+func (p *Plugin) v2EndSession(c *plugin.Context, w http.ResponseWriter, userID string) bool {
+	if c.SessionId != "" {
+		// Record first: a recorded end for a session that then survives is
+		// harmless, an unrecorded end would leave other sites signed in.
+		if err := p.recordEnded(c.SessionId, userID, time.Now()); err != nil {
+			p.API.LogError("shared sign-out could not be recorded", "err", err.Error())
+			http.Error(w, "could not record sign-out", http.StatusServiceUnavailable)
+			return false
+		}
+		if err := p.API.RevokeSession(c.SessionId); err != nil {
+			p.API.LogError("shared sign-out could not revoke Mattermost session")
+			http.Error(w, "could not revoke Mattermost session", http.StatusServiceUnavailable)
+			return false
+		}
+		_ = p.API.KVDelete(chainedKey + c.SessionId)
+	}
+	p.v2ClearCookies(w, p.config())
+	return true
 }
 
-func (p *Plugin) v2Advance(w http.ResponseWriter, r *http.Request, cfg *configuration, flow v2Flow) {
-	if flow.Hop == len(cfg.v2Origins()) {
-		setCookie(w, v2Cookie, "", -1, true)
-		http.Redirect(w, r, cfg.v2Return(flow.Return), http.StatusFound)
+func (p *Plugin) v2ClearCookies(w http.ResponseWriter, cfg *configuration) {
+	setCookie(w, model.SessionCookieToken, "", -1, true)
+	setCookie(w, model.SessionCookieUser, "", -1, false)
+	setCookie(w, model.SessionCookieCsrf, "", -1, false)
+	setCookie(w, signoutCookie, "", -1, false)
+	p.v2ClearHint(w, cfg)
+}
+
+func (p *Plugin) v2SetHint(w http.ResponseWriter, r *http.Request, cfg *configuration) {
+	if c, err := r.Cookie(hintCookie); err == nil && c.Value != "" {
 		return
 	}
-	if flow.Hop > 0 {
-		flow.State = v2State()
+	value := make([]byte, 16)
+	rand.Read(value)
+	hours := 720
+	if h := p.API.GetConfig().ServiceSettings.SessionLengthWebInHours; h != nil && *h > 0 {
+		hours = *h
 	}
-	flow.Hop++
-	if p.v2WriteFlow(w, cfg, flow) {
-		v2RedirectHop(w, r, cfg, flow)
+	http.SetCookie(w, &http.Cookie{Name: hintCookie, Value: base64.RawURLEncoding.EncodeToString(value),
+		Domain: cfg.hintDomain(), Path: "/", MaxAge: hours * 3600, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+func (p *Plugin) v2ClearHint(w http.ResponseWriter, cfg *configuration) {
+	http.SetCookie(w, &http.Cookie{Name: hintCookie, Value: "", Domain: cfg.hintDomain(), Path: "/",
+		MaxAge: -1, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+// A grant names one browser's Mattermost session without revealing it. A
+// site learns the grant behind its sign-in from the back channel (grantFor)
+// and ends exactly those local sessions when the feed reports it ended, so
+// signing out on one device leaves the user's other devices signed in.
+func grantID(sessionID string) string {
+	sum := sha256.Sum256([]byte("osai-sso-grant:" + sessionID))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
+func grantKey(clientID, state string) string {
+	sum := sha256.Sum256([]byte(state))
+	return grantPrefix + clientID + ":" + base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
+type pendingGrant struct {
+	Grant     string `json:"g"`
+	UserID    string `json:"u"`
+	SessionID string `json:"s"`
+}
+
+func (p *Plugin) rememberGrant(clientID, state, userID, sessionID string) error {
+	value, err := json.Marshal(pendingGrant{grantID(sessionID), userID, sessionID})
+	if err != nil {
+		return err
 	}
+	if appErr := p.API.KVSetWithExpiry(grantKey(clientID, state), value, grantTTL); appErr != nil {
+		return appErr
+	}
+	return nil
+}
+
+// grantFor hands the client the grant behind the authorization it just
+// redeemed, once.
+func (p *Plugin) grantFor(clientID, state string) (pendingGrant, bool, error) {
+	var g pendingGrant
+	key := grantKey(clientID, state)
+	raw, appErr := p.API.KVGet(key)
+	if appErr != nil {
+		return g, false, appErr
+	}
+	if raw == nil {
+		return g, false, nil
+	}
+	if appErr := p.API.KVDelete(key); appErr != nil {
+		return g, false, appErr
+	}
+	if json.Unmarshal(raw, &g) != nil {
+		return g, false, nil
+	}
+	// A sign-out may race the site's callback: never hand out an ended grant.
+	if session, appErr := p.API.GetSession(g.SessionID); appErr != nil || session.UserId != g.UserID || session.IsExpired() {
+		return g, false, nil
+	}
+	return g, true, nil
+}
+
+type endedGrant struct {
+	UserID string `json:"mm_user_id"`
+	At     int64  `json:"at"`
+}
+
+// endedGrants maps grant -> when its Mattermost session ended, kept 30 days.
+func (p *Plugin) endedGrants() (map[string]endedGrant, []byte, error) {
+	raw, appErr := p.API.KVGet(endedKey)
+	if appErr != nil {
+		return nil, nil, appErr
+	}
+	out := map[string]endedGrant{}
+	if raw != nil && json.Unmarshal(raw, &out) != nil {
+		return nil, nil, errors.New("ended session record is corrupt")
+	}
+	return out, raw, nil
+}
+
+func (p *Plugin) recordEnded(sessionID, userID string, at time.Time) error {
+	for range 8 {
+		current, raw, err := p.endedGrants()
+		if err != nil {
+			return err
+		}
+		cutoff := at.Add(-endedTTL).UnixMilli()
+		for id, e := range current {
+			if e.At < cutoff {
+				delete(current, id)
+			}
+		}
+		current[grantID(sessionID)] = endedGrant{userID, at.UnixMilli()}
+		next, err := json.Marshal(current)
+		if err != nil {
+			return err
+		}
+		ok, appErr := p.API.KVCompareAndSet(endedKey, raw, next)
+		if appErr != nil {
+			return appErr
+		}
+		if ok {
+			return nil
+		}
+	}
+	return errors.New("ended session record is busy")
 }

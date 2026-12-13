@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { routeRequest } from "./route.mjs";
+
+const env = {
+  OSAI_MM_ORIGIN: "https://mm.osaid.io",
+  OSAI_MM_LEGACY_ORIGIN: "https://legacy.example",
+  OSAI_MM_CONFIG_JSON: "{}",
+};
+
+async function route(path, { method = "GET", cookie, origin = env.OSAI_MM_ORIGIN } = {}) {
+  const seen = [];
+  const warmed = [];
+  const headers = cookie ? { Cookie: cookie } : {};
+  const response = await routeRequest(
+    new Request(origin + path, { method, headers, redirect: "manual" }), env,
+    async (upstream) => {
+      seen.push(new URL(upstream.url).pathname + new URL(upstream.url).search);
+      return new Response("upstream", { headers: { "Content-Type": "text/plain" } });
+    },
+    { publicSans: new Uint8Array([1]), sourceSerif: new Uint8Array([2]) },
+    (promise) => warmed.push(promise),
+  );
+  return { response, seen, warmed };
+}
+
+test("Mattermost's login routes go to the shared screen with their deep return", async () => {
+  const deep = await route("/login?redirect_to=%2Fosai%2Fchannels%2Ftown-square%3Fx%3D1");
+  assert.equal(deep.response.status, 302);
+  assert.equal(deep.response.headers.get("Location"),
+    "/sso/v2/signin?return=" + encodeURIComponent("https://mm.osaid.io/osai/channels/town-square?x=1"));
+  for (const bad of ["//evil.example/x", "/\\evil.example", "https://evil.example/"]) {
+    const res = await route("/login?redirect_to=" + encodeURIComponent(bad));
+    assert.equal(res.response.headers.get("Location"), "/sso/v2/signin?return=" + encodeURIComponent("https://mm.osaid.io/"));
+  }
+  const signup = await route("/signup_user_complete");
+  assert.equal(signup.response.headers.get("Location"), "/sso/v2/signup?return=" + encodeURIComponent("https://mm.osaid.io/"));
+  const legacy = await route("/login", { origin: env.OSAI_MM_LEGACY_ORIGIN });
+  assert.deepEqual(legacy.seen, ["/login"], "the retired host keeps stock behavior");
+});
+
+test("the form paints at the edge when signed out and warms Mattermost", async () => {
+  const form = await route("/sso/signin?return=%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E");
+  assert.equal(form.response.status, 200);
+  assert.deepEqual(form.seen, ["/api/v4/system/ping"]);
+  assert.equal(form.warmed.length, 1);
+  assert.match(form.response.headers.get("Content-Security-Policy"), /script-src 'self'/);
+  const html = await form.response.text();
+  assert.ok(!html.includes("alert(1)"), "the return is never written into the page");
+  assert.match(html, /aria-current="true">Mattermost</);
+
+  const signedIn = await route("/sso/v2/signup?return=x", { cookie: "MMAUTHTOKEN=t" });
+  assert.deepEqual(signedIn.seen, ["/plugins/org.osaidefense.sso/v2/signup?return=x"]);
+});
+
+test("prompt=none and native logout reach the SSO plugin", async () => {
+  const silent = await route("/oauth/authorize?client_id=a&prompt=none");
+  assert.deepEqual(silent.seen, ["/plugins/org.osaidefense.sso/v2/authorize?client_id=a&prompt=none"]);
+  const standard = await route("/oauth/authorize?client_id=a");
+  assert.deepEqual(standard.seen, ["/oauth/authorize?client_id=a"]);
+  const logout = await route("/api/v4/users/logout", { method: "POST", cookie: "MMAUTHTOKEN=t" });
+  assert.deepEqual(logout.seen, ["/plugins/org.osaidefense.sso/v2/api/v1/logout"]);
+});

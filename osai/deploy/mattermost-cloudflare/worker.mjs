@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { lifecycleStep } from "./lifecycle.mjs";
 import { waitForReadiness } from "./readiness.mjs";
 import { routeRequest } from "./route.mjs";
+import publicSans from "../../plugins/sso/server/assets/fonts/public-sans-latin-wght-normal.woff2";
+import sourceSerif from "../../plugins/sso/server/assets/fonts/source-serif-4-latin-opsz-normal.woff2";
 
 const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
@@ -130,7 +132,10 @@ export class MattermostContainer extends DurableObject {
 }
 
 export default {
-  fetch(request, env) {
-    return routeRequest(request, env, (upstream) => env.MATTERMOST.getByName("primary").fetch(upstream));
+  fetch(request, env, ctx) {
+    return routeRequest(
+      request, env, (upstream) => env.MATTERMOST.getByName("primary").fetch(upstream),
+      { publicSans, sourceSerif }, (promise) => ctx.waitUntil(promise),
+    );
   },
 };
