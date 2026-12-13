@@ -249,6 +249,9 @@ def main():
                 SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
                   AND left(n.nspname, 3) <> 'pg_'
+                  AND NOT (n.nspname = 'pscale_extensions' AND c.relkind = 'v'
+                    AND c.relowner <> current_user::regrole
+                    AND NOT has_table_privilege(c.oid, 'SELECT'))
               )
             );
         """)
