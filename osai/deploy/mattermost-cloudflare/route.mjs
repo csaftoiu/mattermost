@@ -12,6 +12,12 @@ const teamPage = /^\/(?!(?:api|static|plugins|plug|sso|public|oauth|admin_consol
 // so only then does an HTML Accept count.
 const navigation = (headers) => headers.has("Sec-Fetch-Mode")
   ? headers.get("Sec-Fetch-Mode") === "navigate" : (headers.get("Accept") ?? "").includes("text/html");
+// The shared form's login names its return (percent-encoded, at most the
+// plugin's 2048-character limit fully encoded); a successful login answers
+// with where to go next.
+const returnHeader = "X-OSAI-Return";
+const continueHeader = "X-OSAI-Continue";
+const maxEncodedReturn = 3 * 2048;
 const formModes = {
   "/sso/signin": "signin", "/sso/signup": "signup", "/sso/v2/signin": "signin", "/sso/v2/signup": "signup",
 };
@@ -144,6 +150,61 @@ async function completeAuthorize(response, origin, headers, forward) {
   return new Response(issued.body, { status: issued.status, statusText: issued.statusText, headers: out });
 }
 
+// The return a same-origin script fetch of the login sends, still encoded.
+function formReturn(request, env) {
+  const raw = request.headers.get(returnHeader);
+  if (raw === null || raw.length > maxEncodedReturn || !/^[A-Za-z0-9\-_.!~*'()%]+$/.test(raw) ||
+      request.headers.get("Origin") !== env.OSAI_MM_ORIGIN ||
+      (request.headers.get("Sec-Fetch-Site") ?? "same-origin") !== "same-origin" ||
+      request.headers.get("X-Requested-With") !== "XMLHttpRequest") {
+    return null;
+  }
+  try {
+    decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  return raw;
+}
+
+// After the shared form's successful login, take the step the browser would
+// take next, the SSO plugin's sign-in with the return, carrying only the
+// session this response just set and the browser's shared hint (which
+// authorizes nothing; the plugin keeps an existing one). The plugin's checked
+// return and hint cookie then ride on the login response. Anything else
+// leaves the response as it was, and the form takes that step itself.
+async function continueLogin(response, encodedReturn, origin, clientIp, browserCookie, forward) {
+  const session = response.headers.getSetCookie().map((cookie) => cookie.split(";")[0].trim())
+    .filter((cookie) => /^MMAUTHTOKEN=./.test(cookie));
+  if (session.length !== 1) return response;
+  const hint = (browserCookie ?? "").split(/;\s*/).filter((part) => /^osai_s=[A-Za-z0-9_-]+$/.test(part)).slice(0, 1);
+  const headers = new Headers({
+    Cookie: [...session, ...hint].join("; "), "X-Forwarded-Proto": "https", "Accept-Encoding": "identity",
+  });
+  if (clientIp) {
+    headers.set("X-Real-IP", clientIp);
+    headers.set("X-Forwarded-For", clientIp);
+  }
+  let next;
+  try {
+    next = await forward(new Request(`${origin}${ssoPlugin}/v2/signin?return=${encodedReturn}`, { headers, redirect: "manual" }));
+  } catch {
+    return response;
+  }
+  await next.body?.cancel();
+  const location = next.headers.get("Location") ?? "";
+  const target = next.status === 302 && URL.canParse(location) ? new URL(location) : null;
+  if (!target || target.protocol !== "https:" || target.username || target.password ||
+      !(target.origin === origin || sites.some(([href]) => href === target.origin + "/"))) {
+    return response;
+  }
+  const out = new Headers(response.headers);
+  for (const cookie of next.headers.getSetCookie()) out.append("Set-Cookie", cookie);
+  out.set(continueHeader, location);
+  out.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: out });
+}
+
 export async function routeRequest(request, env, forward, assets = {}, waitUntil = () => {}) {
   const url = new URL(request.url);
   if (url.origin !== env.OSAI_MM_ORIGIN && url.origin !== env.OSAI_MM_LEGACY_ORIGIN) {
@@ -188,10 +249,12 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
     url.pathname = readerPlugin + (url.pathname.slice("/public".length) || "/");
   }
 
+  const loginReturn = canonical && request.method === "POST" && url.pathname === "/api/v4/users/login"
+    ? formReturn(request, env) : null;
   const clientIp = headers.get("CF-Connecting-IP");
   for (const header of [
     "CF-Connecting-IP", "CF-Container-Target-Port", "Forwarded", "Host", "X-Forwarded-For",
-    "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Real-IP",
+    "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Real-IP", returnHeader,
   ]) {
     headers.delete(header);
   }
@@ -211,6 +274,9 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
     const forwarded = new Request(url, request);
     const response = await forward(new Request(forwarded, { headers }));
     if (silentAuthorize) return await completeAuthorize(response, url.origin, headers, forward);
+    if (loginReturn && response.status === 200) {
+      return await continueLogin(response, loginReturn, url.origin, clientIp, request.headers.get("Cookie"), forward);
+    }
     if (browserRead && !reader && response.headers.get("Content-Type")?.startsWith("text/html")) {
       return new HTMLRewriter().on("head", {
         element(head) {

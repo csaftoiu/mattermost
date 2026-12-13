@@ -167,6 +167,86 @@ test("a signed-in prompt=none takes the plugin's one hop to Mattermost's authori
   assert.equal(declined.response.status, 500);
 });
 
+test("the shared form's successful login carries the plugin's checked continuation", async () => {
+  const exact = "https://forum.osaid.io/auth/osai/login?return=https%3A%2F%2Fforum.osaid.io%2Fw%2Ft%3Fq%3Da%252Fb#section";
+  const encoded = encodeURIComponent(exact);
+  const loginCookies = ["MMAUTHTOKEN=fresh; Path=/; HttpOnly; Secure", "MMUSERID=u; Path=/; Secure", "MMCSRF=c; Path=/; Secure"];
+  const login = async ({ headers = {}, origin = env.OSAI_MM_ORIGIN, status = 200, cookies = loginCookies, plugin } = {}) => {
+    const seen = [];
+    const response = await routeRequest(new Request(origin + "/api/v4/users/login", {
+      method: "POST", body: '{"login_id":"a","password":"p"}', redirect: "manual",
+      headers: { Origin: env.OSAI_MM_ORIGIN, "Sec-Fetch-Site": "same-origin", "X-Requested-With": "XMLHttpRequest",
+        "X-OSAI-Return": encoded, Cookie: "MMCSRF=stale; other=1; osai_s=keep", "CF-Connecting-IP": "203.0.113.9", ...headers },
+    }), env, async (up) => {
+      seen.push({ path: new URL(up.url).pathname + new URL(up.url).search, cookie: up.headers.get("Cookie"),
+        returnHeader: up.headers.get("X-OSAI-Return"), ip: up.headers.get("X-Real-IP"), redirect: up.redirect,
+        body: up.method === "POST" ? await up.text() : null });
+      if (seen.length === 1) {
+        const h = new Headers({ "Content-Type": "application/json" });
+        for (const c of cookies) h.append("Set-Cookie", c);
+        return new Response(status === 200 ? '{"id":"u"}' : '{"id":"mfa.validate_token.authenticate.app_error"}', { status, headers: h });
+      }
+      return plugin ? plugin(up) : new Response(null, { status: 302, headers: {
+        Location: new URL(up.url).searchParams.get("return"), "Set-Cookie": "osai_s=h; Domain=osaid.io; Path=/; Secure; SameSite=Lax" } });
+    });
+    return { response, seen };
+  };
+
+  const ok = await login();
+  assert.equal(ok.response.status, 200);
+  assert.equal(ok.response.headers.get("X-OSAI-Continue"), exact, "exact query and fragment");
+  assert.equal(ok.response.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(ok.response.headers.getSetCookie(), [...loginCookies, "osai_s=h; Domain=osaid.io; Path=/; Secure; SameSite=Lax"]);
+  assert.equal(await ok.response.text(), '{"id":"u"}');
+  assert.deepEqual(ok.seen, [
+    { path: "/api/v4/users/login", cookie: "MMCSRF=stale; other=1; osai_s=keep", returnHeader: null, ip: "203.0.113.9",
+      redirect: "manual", body: '{"login_id":"a","password":"p"}' },
+    { path: "/plugins/org.osaidefense.sso/v2/signin?return=" + encoded, cookie: "MMAUTHTOKEN=fresh; osai_s=keep",
+      returnHeader: null, ip: "203.0.113.9", redirect: "manual", body: null },
+  ], "the internal step carries only the new session and the hint, never the password");
+
+  const unchanged = (res, why) => {
+    assert.equal(res.response.headers.get("X-OSAI-Continue"), null, why);
+    assert.deepEqual(res.response.headers.getSetCookie(), loginCookies, why);
+  };
+  for (const [why, headers] of [
+    ["no return", { "X-OSAI-Return": "" }],
+    ["another origin", { Origin: "https://evil.example" }],
+    ["cross-site", { "Sec-Fetch-Site": "cross-site" }],
+    ["not the form's fetch", { "X-Requested-With": "" }],
+    ["unencoded", { "X-OSAI-Return": "https://osaid.io/ x" }],
+    ["broken encoding", { "X-OSAI-Return": "%E0%A4%A" }],
+    ["too long", { "X-OSAI-Return": "a".repeat(6145) }],
+  ]) {
+    const res = await login({ headers });
+    unchanged(res, why);
+    assert.equal(res.seen.length, 1, why);
+    assert.equal(res.seen[0].returnHeader, null, why);
+  }
+  const mfa = await login({ status: 401 });
+  assert.equal(mfa.response.status, 401);
+  assert.equal(mfa.seen.length, 1, "MFA and other refusals answer as before");
+  const legacy = await login({ origin: env.OSAI_MM_LEGACY_ORIGIN });
+  assert.equal(legacy.seen.length, 1);
+  const noSession = await login({ cookies: ["MMUSERID=u; Path=/"] });
+  assert.equal(noSession.seen.length, 1);
+  assert.equal(noSession.response.headers.get("X-OSAI-Continue"), null);
+
+  for (const [why, plugin] of [
+    ["unreachable", () => { throw new Error("lost"); }],
+    ["no redirect", () => new Response("form")],
+    ["foreign target", () => new Response(null, { status: 302, headers: { Location: "https://evil.example/" } })],
+    ["plain http", () => new Response(null, { status: 302, headers: { Location: "http://osaid.io/" } })],
+    ["credentials in URL", () => new Response(null, { status: 302, headers: { Location: "https://u:p@osaid.io/" } })],
+    ["relative", () => new Response(null, { status: 302, headers: { Location: "/x" } })],
+  ]) {
+    const res = await login({ plugin });
+    assert.equal(res.response.status, 200, why);
+    unchanged(res, why);
+    assert.equal(res.seen.length, 2, why);
+  }
+});
+
 test("a guest's status is answered at the edge", async () => {
   const seen = [];
   const response = await routeRequest(new Request("https://mm.osaid.io/sso/v2/session", {

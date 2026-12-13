@@ -130,13 +130,14 @@ export const formScript = `(function () {
     a.addEventListener('click', function (e) { e.preventDefault(); setMode(a.dataset.mode); });
   });
 
-  function post(path, body) {
+  function post(path, body, extra) {
+    var headers = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'};
+    for (var name in extra) { headers[name] = extra[name]; }
     return fetch(path, {
-      method: 'POST', credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
-      body: JSON.stringify(body)
+      method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(body)
     }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) { return {ok: r.ok, d: d}; });
+      var next = r.headers.get('X-OSAI-Continue');
+      return r.json().catch(function () { return {}; }).then(function (d) { return {ok: r.ok, d: d, next: next}; });
     });
   }
   function done() { location.replace('/sso/v2/signin?return=' + encodeURIComponent(ret)); }
@@ -157,8 +158,10 @@ export const formScript = `(function () {
   function login(id) {
     var body = {login_id: id, password: $('password').value};
     if (!$('mfa').hidden) { body.token = $('token').value.trim(); }
-    return post('/api/v4/users/login', body).then(function (r) {
-      if (r.ok) { done(); return true; }
+    // The edge answers a successful login with the checked return, saving a step.
+    var encoded = encodeURIComponent(ret);
+    return post('/api/v4/users/login', body, encoded.length <= 6144 ? {'X-OSAI-Return': encoded} : {}).then(function (r) {
+      if (r.ok) { if (r.next) { location.replace(r.next); } else { done(); } return true; }
       error.textContent = explain(r.d);
       return false;
     });

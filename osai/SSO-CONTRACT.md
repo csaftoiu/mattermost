@@ -98,6 +98,9 @@ the four origins; returns into the form itself fall back to `MM/`.
 - Sign in / create account: one form, served by the MM edge Worker at `MM/sso/v2/signin`
   and `/signup` (toggle in place). It posts to Mattermost's own `/api/v4/users/login` and
   `/api/v4/users`, then opens `MM/sso/v2/signin?return=R`, which (with a session) 302s to R.
+  The edge takes that step with the login itself: the form's login sends R (encoded) in
+  `X-OSAI-Return`; on success the response also carries that step's hint cookie and its
+  checked R in `X-OSAI-Continue`, which the form opens (else it opens the step as before).
   Mattermost's own `/login` and `/signup_user_complete` lead to the same form, keeping
   `redirect_to`. MFA is asked when Mattermost requires it; password recovery stays stock.
 - Sign out: `MM/sso/v2/signout?return=R` and Mattermost's native "Log out" (the edge sends
