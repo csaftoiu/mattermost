@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"html/template"
 	"mime"
@@ -31,6 +33,18 @@ var pageHTML string
 
 var view = template.Must(template.New("reader").Parse(pageHTML))
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
+
+// readerScript completes the bar's sign-in, sign-up and sign-out links with
+// the exact page when they are followed: the fragment never reaches the
+// server, so the server-built href (query kept, fragment lost) is only the
+// no-script fallback.
+const readerScript = `(function(){function r(e){var a=e.target.closest&&e.target.closest('a[data-return]');if(a)a.href=a.getAttribute('data-return')+encodeURIComponent(location.href)}['click','auxclick','contextmenu'].forEach(function(t){document.addEventListener(t,r)})})()`
+
+var readerPolicy = func() string {
+	sum := sha256.Sum256([]byte(readerScript))
+	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
+		"'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+}()
 
 type settings struct {
 	TeamName       string
@@ -150,6 +164,10 @@ func visibleFile(api readerAPI, post *model.Post, id string) *model.FileInfo {
 }
 
 type link struct{ Text, URL string }
+
+// authLink is a bar control; Base (shared host only) is its URL up to the
+// return value, which the page script completes when followed.
+type authLink struct{ Text, Href, Base string }
 type postView struct {
 	ID, Author, Time, Timestamp, Thread string
 	Body                                template.HTML
@@ -157,11 +175,13 @@ type postView struct {
 	Files                               []link
 }
 type page struct {
-	Title, ChannelURL, SignIn, Native, Previous, Next string
-	Website, Forum, Rocket                            string
-	Index                                             bool
-	Channels                                          []link
-	Posts                                             []postView
+	Title, ChannelURL, Native, Previous, Next string
+	Website, Forum, Rocket                    string
+	Index                                     bool
+	Auth                                      []authLink
+	Script                                    template.JS
+	Channels                                  []link
+	Posts                                     []postView
 }
 
 func renderPost(api readerAPI, post *model.Post, channelURL string) postView {
@@ -196,7 +216,7 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", readerPolicy)
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -345,14 +365,25 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 	}
 	if !signedIn {
 		data.Native = ""
-		data.SignIn = "/sso/signin?return=" + url.QueryEscape(pageLink(canonical, current))
-		if v2 {
-			ret := pub.V2ChatOrigin + canonical
-			if req.URL.RawQuery != "" {
-				ret += "?" + req.URL.RawQuery
-			}
-			data.SignIn = pub.V2AuthOrigin + "/sso/signin?return=" + url.QueryEscape(ret)
+	}
+	if v2 {
+		// The shared form and sign-out live on this host; return to this exact page.
+		ret := pub.V2ChatOrigin + canonical
+		if req.URL.RawQuery != "" {
+			ret += "?" + req.URL.RawQuery
 		}
+		shared := func(text, path string) authLink {
+			base := pub.V2ChatOrigin + "/sso/v2/" + path + "?return="
+			return authLink{text, base + url.QueryEscape(ret), base}
+		}
+		if signedIn {
+			data.Auth = []authLink{{Text: "Account", Href: pub.V2ChatOrigin + "/sso/v2/account"}, shared("Sign out", "signout")}
+		} else {
+			data.Auth = []authLink{shared("Create account", "signup"), shared("Sign in", "signin")}
+		}
+		data.Script = readerScript
+	} else if !signedIn {
+		data.Auth = []authLink{{Text: "Sign in", Href: "/sso/signin?return=" + url.QueryEscape(pageLink(canonical, current))}}
 	}
 	var buf bytes.Buffer
 	if err := view.Execute(&buf, data); err != nil {

@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -222,14 +224,23 @@ func TestGrantAndEndedSessionsFeed(t *testing.T) {
 	p.cfg.ProfileClientIDs = "forum-app"
 	api.On("GetOAuthApp", "forum-app").Unset()
 	api.On("GetOAuthApp", "forum-app").Return(&model.OAuthApp{Id: "forum-app", ClientSecret: "secret"}, nil)
-	pending, _ := json.Marshal(pendingGrant{grantID("session"), "ordinary", "session"})
-	api.On("GetSession", "session").Return(&model.Session{Id: "session", UserId: "ordinary"}, nil).Once()
-	api.On("KVGet", grantKey("forum-app", "st")).Return(pending, nil).Once()
-	api.On("KVGet", grantKey("forum-app", "st")).Return(nil, nil).Once()
-	api.On("KVDelete", grantKey("forum-app", "st")).Return(nil).Once()
-	ended, _ := json.Marshal(map[string]endedGrant{grantID("session"): {"ordinary", 5000}, "old": {"ordinary", 10}})
-	api.On("KVGet", endedKey).Return(ended, nil)
+	// An in-memory key-value store behind the plugin API.
+	kv := map[string][]byte{}
+	api.On("KVGet", mock.Anything).Return(func(k string) []byte { return kv[k] }, func(string) *model.AppError { return nil })
+	api.On("KVDelete", mock.Anything).Run(func(a mock.Arguments) { delete(kv, a.String(0)) }).Return(nil)
+	api.On("KVCompareAndSet", mock.Anything, mock.Anything, mock.Anything).Return(
+		func(k string, old, next []byte) bool {
+			if string(kv[k]) != string(old) {
+				return false
+			}
+			kv[k] = next
+			return true
+		}, func(string, []byte, []byte) *model.AppError { return nil })
 	api.On("GetUsers", mock.Anything).Return([]*model.User{{Id: "ordinary", Username: "ada", UpdateAt: 20}}, nil)
+	expires := time.Now().Add(time.Hour).UnixMilli()
+	live := &model.Session{Id: "session", UserId: "ordinary", ExpiresAt: expires}
+	api.On("GetSession", "session").Return(live, nil).Times(2)
+	kv[grantKey("forum-app", "st")], _ = json.Marshal(pendingGrant{grantID("session"), "ordinary", "session"})
 
 	call := func(route, secret string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, v2Cfg.V2ChatOrigin+route, nil)
@@ -240,10 +251,32 @@ func TestGrantAndEndedSessionsFeed(t *testing.T) {
 	}
 	require.Equal(t, http.StatusUnauthorized, call("/api/v1/grant?state=st", "wrong").Code)
 	first := call("/api/v1/grant?state=st", "secret")
-	require.JSONEq(t, `{"grant":"`+grantID("session")+`","mm_user_id":"ordinary"}`, first.Body.String())
+	require.JSONEq(t, `{"grant":"`+grantID("session")+`","mm_user_id":"ordinary","expires_at":`+strconv.FormatInt(expires, 10)+`}`, first.Body.String())
 	require.Equal(t, http.StatusNotFound, call("/api/v1/grant?state=st", "secret").Code, "single use")
 
-	feed := call("/api/v1/profiles?since=1000", "secret")
-	require.JSONEq(t, `{"cursor":5000,"users":[],"ended_sessions":[{"grant":"`+grantID("session")+`","mm_user_id":"ordinary","at":5000}]}`, feed.Body.String())
-	api.AssertExpectations(t)
+	// While its session lives, the grant is watched and not reported.
+	require.JSONEq(t, `{"cursor":1000,"users":[],"ended_sessions":[]}`, call("/api/v1/profiles?since=1000", "secret").Body.String())
+
+	// An administrator revokes the session with no hook: the next feed reports it, once recorded.
+	api.On("GetSession", "session").Return(nil, model.NewAppError("GetSession", "app.session.get.app_error", nil, "", http.StatusBadRequest))
+	var feed struct {
+		Ended []struct {
+			Grant string `json:"grant"`
+			User  string `json:"mm_user_id"`
+			At    int64  `json:"at"`
+		} `json:"ended_sessions"`
+	}
+	require.NoError(t, json.Unmarshal(call("/api/v1/profiles?since=1000", "secret").Body.Bytes(), &feed))
+	require.Len(t, feed.Ended, 1)
+	require.Equal(t, grantID("session"), feed.Ended[0].Grant)
+	require.Equal(t, "ordinary", feed.Ended[0].User)
+	require.Equal(t, "{}", string(kv[liveKey]))
+
+	// When Mattermost cannot answer at all, the feed fails rather than end grants.
+	kv[liveKey], _ = json.Marshal(map[string]pendingGrant{"g2": {"g2", "other", "s2"}})
+	api.On("GetSession", "s2").Return(nil, model.NewAppError("GetSession", "app.session.get.app_error", nil, "", http.StatusBadRequest))
+	api.On("GetUser", "other").Return(nil, model.NewAppError("GetUser", "db", nil, "", http.StatusInternalServerError))
+	api.On("LogError", "ended session sweep failed", "err", mock.Anything).Once()
+	require.Equal(t, http.StatusServiceUnavailable, call("/api/v1/profiles?since=1000", "secret").Code)
+	require.Contains(t, string(kv[liveKey]), "g2")
 }

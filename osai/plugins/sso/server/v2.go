@@ -30,6 +30,7 @@ const (
 	grantTTL    = 600
 	endedKey    = "v2:ended"
 	endedTTL    = 30 * 24 * time.Hour
+	liveKey     = "v2:live"
 )
 
 func (c *configuration) v2Origins() []string {
@@ -359,28 +360,111 @@ func (p *Plugin) rememberGrant(clientID, state, userID, sessionID string) error 
 }
 
 // grantFor hands the client the grant behind the authorization it just
-// redeemed, once.
-func (p *Plugin) grantFor(clientID, state string) (pendingGrant, bool, error) {
+// redeemed, once, with when its Mattermost session expires (unix ms), and
+// starts watching that session (sweepLive).
+func (p *Plugin) grantFor(clientID, state string) (pendingGrant, int64, bool, error) {
 	var g pendingGrant
 	key := grantKey(clientID, state)
 	raw, appErr := p.API.KVGet(key)
 	if appErr != nil {
-		return g, false, appErr
+		return g, 0, false, appErr
 	}
 	if raw == nil {
-		return g, false, nil
+		return g, 0, false, nil
 	}
 	if appErr := p.API.KVDelete(key); appErr != nil {
-		return g, false, appErr
+		return g, 0, false, appErr
 	}
 	if json.Unmarshal(raw, &g) != nil {
-		return g, false, nil
+		return g, 0, false, nil
 	}
 	// A sign-out may race the site's callback: never hand out an ended grant.
-	if session, appErr := p.API.GetSession(g.SessionID); appErr != nil || session.UserId != g.UserID || session.IsExpired() {
-		return g, false, nil
+	session, appErr := p.API.GetSession(g.SessionID)
+	if appErr != nil || session.UserId != g.UserID || session.IsExpired() {
+		return g, 0, false, nil
 	}
-	return g, true, nil
+	if session.ExpiresAt <= 0 {
+		return g, 0, false, errors.New("browser session has no expiry")
+	}
+	if err := p.updateLive(func(live map[string]pendingGrant) { live[g.Grant] = g }); err != nil {
+		return g, 0, false, err
+	}
+	return g, session.ExpiresAt, true, nil
+}
+
+// Grants handed to sites, watched until their session ends however it ends
+// (expiry, password change, an administrator's revoke): sweepLive reports
+// those the plugin saw no sign-out for.
+func (p *Plugin) updateLive(change func(map[string]pendingGrant)) error {
+	for range 8 {
+		raw, appErr := p.API.KVGet(liveKey)
+		if appErr != nil {
+			return appErr
+		}
+		live := map[string]pendingGrant{}
+		if raw != nil && json.Unmarshal(raw, &live) != nil {
+			return errors.New("live grant record is corrupt")
+		}
+		change(live)
+		next, err := json.Marshal(live)
+		if err != nil {
+			return err
+		}
+		ok, appErr := p.API.KVCompareAndSet(liveKey, raw, next)
+		if appErr != nil {
+			return appErr
+		}
+		if ok {
+			return nil
+		}
+	}
+	return errors.New("live grant record is busy")
+}
+
+// sweepLive records as ended every watched grant whose session is gone,
+// expired or no longer the user's. It fails rather than guess when
+// Mattermost cannot answer.
+func (p *Plugin) sweepLive(now time.Time) error {
+	raw, appErr := p.API.KVGet(liveKey)
+	if appErr != nil {
+		return appErr
+	}
+	live := map[string]pendingGrant{}
+	if raw != nil && json.Unmarshal(raw, &live) != nil {
+		return errors.New("live grant record is corrupt")
+	}
+	ended, _, err := p.endedGrants()
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for id, g := range live {
+		if _, done := ended[id]; !done {
+			session, appErr := p.API.GetSession(g.SessionID)
+			if appErr == nil && session.UserId == g.UserID && !session.IsExpired() {
+				continue
+			}
+			if appErr != nil {
+				// The plugin API reports a missing session and a failed read alike;
+				// only call it ended while Mattermost still answers for its user.
+				if _, userErr := p.API.GetUser(g.UserID); userErr != nil && userErr.StatusCode != http.StatusNotFound {
+					return userErr
+				}
+			}
+			if err := p.recordEnded(g.SessionID, g.UserID, now); err != nil {
+				return err
+			}
+		}
+		gone = append(gone, id)
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	return p.updateLive(func(live map[string]pendingGrant) {
+		for _, id := range gone {
+			delete(live, id)
+		}
+	})
 }
 
 type endedGrant struct {

@@ -116,12 +116,18 @@ the four origins; returns into the form itself fall back to `MM/`.
   after the form, the site's login starts a fresh state and uses the silent form.
 - Grant: when a silent authorization passes, Mattermost keeps (client, state) -> grant for
   600 s. `GET MM/plugins/org.osaidefense.sso/api/v1/grant?state=<state>` (Basic client id and
-  secret, client in `ProfileClientIDs`) answers `{"grant","mm_user_id"}` once; 404 when unknown,
-  expired, or its Mattermost session has ended. Grant: 22 characters base64url.
-- Profile feed (section 5) adds `"ended_sessions":[{"grant","mm_user_id","at"}]`: browser
-  sessions ended by shared or native sign-out (recorded before the revocation, kept 30 days).
+  secret, client in `ProfileClientIDs`) answers `{"grant","mm_user_id","expires_at"}` once; 404
+  when unknown, expired, or its Mattermost session has ended. Grant: 22 characters base64url.
+  `expires_at`: unix ms when that Mattermost session expires, as of this call. Mattermost may
+  later extend it with activity, never shorten it except by ending it (reported below), so a site
+  session capped at it never outlasts the browser's Mattermost session.
+- Profile feed (section 5) adds `"ended_sessions":[{"grant","mm_user_id","at"}]`, always an
+  array, entries kept 30 days: browser sessions ended by shared or native sign-out (recorded
+  before the revocation), and, checked at each feed call, every handed-out grant whose session
+  has since ended any other way (expiry, administrator revoke, password change; `at` = when
+  the feed noticed). The feed answers 503 rather than guess when Mattermost cannot read sessions.
   Sites end exactly the local sessions holding that grant; `active:false` ends all of a user's
-  sessions. Not reported (no Mattermost hook): expiry, admin revoke-all, password change.
+  sessions.
 
 ### Private client registration and release sequence
 

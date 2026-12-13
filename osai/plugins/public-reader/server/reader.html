@@ -15,7 +15,9 @@
     nav a:hover{text-decoration:underline}
     .brand{display:flex;align-items:center;gap:.45rem;font-weight:750;margin-right:.6rem}
     .brand svg{width:24px;height:24px}
-    .sign-in{margin-left:auto;background:#1f5fff;color:#fff;padding:.4rem .8rem;border-radius:.3rem}
+    .auth{margin-left:auto;display:flex;align-items:center;gap:1rem}
+    .auth a:last-child,.open{background:#1f5fff;color:#fff;padding:.4rem .8rem;border-radius:.3rem;text-decoration:none;font-weight:600}
+    h1+p{margin:-.5rem 0 1.5rem}
     main{padding-block:2rem 4rem}
     h1{font:650 clamp(2.2rem,6vw,4rem)/1.08 "Source Serif 4",Georgia,serif;letter-spacing:-.03em;margin:1rem 0 1.5rem}
     a{color:#174acf;text-underline-offset:.18em}
@@ -46,12 +48,13 @@
       <a href="{{.Forum}}">Forum &amp; Wiki</a>
       {{if .Rocket}}<a href="/public/" aria-current="true">Mattermost</a>
       <a href="{{.Rocket}}/">Rocket.Chat</a>{{else}}<a href="/public/" aria-current="true">Chat</a>{{end}}
-      {{if .Native}}<a class="sign-in" href="{{.Native}}">Open in chat</a>{{else}}<a class="sign-in" href="{{.SignIn}}">Sign in</a>{{end}}
+      {{if .Auth}}<span class="auth">{{range .Auth}}<a href="{{.Href}}"{{if .Base}} data-return="{{.Base}}"{{end}}>{{.Text}}</a>{{end}}</span>{{end}}
     </nav>
   </header>
   <main>
     {{if .ChannelURL}}<a href="{{.ChannelURL}}">Back to channel</a>{{else if not .Index}}<a href="/public/">Public channels</a>{{end}}
     <h1>{{.Title}}{{if .ChannelURL}} · Thread{{end}}</h1>
+    {{if .Native}}<p><a class="open" href="{{.Native}}">Open in chat</a></p>{{end}}
     {{if .Index}}
       {{if .Channels}}<ul class="channels" aria-label="Public channels">
         {{range .Channels}}<li><a href="{{.URL}}">{{.Text}}</a></li>{{end}}
@@ -68,5 +71,6 @@
     {{end}}
     {{if or .Previous .Next}}<div class="pages" aria-label="Pages">{{if .Previous}}<a href="{{.Previous}}" rel="prev">Previous page</a>{{end}}{{if .Next}}<a href="{{.Next}}" rel="next">Next page</a>{{end}}</div>{{end}}
   </main>
+  {{if .Script}}<script>{{.Script}}</script>{{end}}
 </body>
 </html>

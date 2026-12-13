@@ -94,6 +94,9 @@ export function formPage(mode) {
 export const formScript = `(function () {
   var q = new URLSearchParams(location.search);
   var ret = q.get('return') || '/';
+  // A fragment on the page that sent the browser here (e.g. /login#x) rides
+  // along the redirects but never reaches the server: keep it on the return.
+  if (location.hash && ret.indexOf('#') < 0) { ret += location.hash; }
   var form = document.getElementById('form');
   var error = document.getElementById('error');
   var submit = document.getElementById('submit');

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -332,8 +333,9 @@ func (p *Plugin) grant(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	g, found, err := p.grantFor(id, r.URL.Query().Get("state"))
+	g, expiresAt, found, err := p.grantFor(id, r.URL.Query().Get("state"))
 	if err != nil {
+		p.API.LogError("grant lookup failed", "err", err.Error())
 		http.Error(w, "grant lookup failed", http.StatusInternalServerError)
 		return
 	}
@@ -341,7 +343,7 @@ func (p *Plugin) grant(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	writeJSON(w, map[string]string{"grant": g.Grant, "mm_user_id": g.UserID})
+	writeJSON(w, map[string]any{"grant": g.Grant, "mm_user_id": g.UserID, "expires_at": expiresAt})
 }
 
 type endedEntry struct {
@@ -361,6 +363,11 @@ func (p *Plugin) profiles(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []profile{}
 	cursor := since
+	if err := p.sweepLive(time.Now()); err != nil {
+		p.API.LogError("ended session sweep failed", "err", err.Error())
+		http.Error(w, "ended session sweep failed", http.StatusServiceUnavailable)
+		return
+	}
 	ended, _, err := p.endedGrants()
 	if err != nil {
 		http.Error(w, "ended session record failed", http.StatusInternalServerError)

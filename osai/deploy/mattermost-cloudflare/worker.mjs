@@ -8,7 +8,7 @@ import sourceSerif from "../../plugins/sso/server/assets/fonts/source-serif-4-la
 const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
 // Change whenever the image changes (plugins, Mattermost, start.go).
-const imageRelease = "sso-1.2.0";
+const imageRelease = "sso-1.2.0+reader-1.2.0+live-grants";
 
 function paused(state, why) {
   return new Response(why, {

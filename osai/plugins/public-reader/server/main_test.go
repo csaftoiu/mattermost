@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -123,7 +125,7 @@ func TestPublicReader(t *testing.T) {
 	}
 	signedIn := httptest.NewRecorder()
 	serve(f, published, slots, true, signedIn, httptest.NewRequest(http.MethodGet, channel+"/thread/"+root, nil))
-	if !strings.Contains(signedIn.Body.String(), "href=\"/osai/pl/"+root+"\">Open in chat") ||
+	if !strings.Contains(signedIn.Body.String(), "class=\"open\" href=\"/osai/pl/"+root+"\">Open in chat") ||
 		strings.Contains(signedIn.Body.String(), "/sso/signin") {
 		t.Error("signed-in reader did not link to the native thread")
 	}
@@ -143,10 +145,28 @@ func TestPublicReader(t *testing.T) {
 	newBody := newHost.Body.String()
 	for _, link := range []string{
 		`href="https://www.example"`, `href="https://forum.example"`, `href="https://chat.example/"`,
-		"https://auth.example/sso/signin?return=" + url.QueryEscape(shared.V2ChatOrigin+"/public"+channel+"?page=2&jump=%2B"),
+		`href="https://mm.example:28443/sso/v2/signin?return=` + url.QueryEscape(shared.V2ChatOrigin+"/public"+channel+"?page=2&jump=%2B"),
+		`data-return="https://mm.example:28443/sso/v2/signup?return="`,
 	} {
 		if !strings.Contains(newBody, link) {
 			t.Errorf("missing new-host link %q", link)
+		}
+	}
+	// The page script that adds the fragment must be the one the policy allows.
+	script := newBody[strings.Index(newBody, "<script>")+len("<script>") : strings.Index(newBody, "</script>")]
+	sum := sha256.Sum256([]byte(script))
+	if !strings.Contains(newHost.Header().Get("Content-Security-Policy"), "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") {
+		t.Error("page script is not allowed by its policy")
+	}
+	member := httptest.NewRecorder()
+	serve(f, &shared, slots, true, member, httptest.NewRequest(http.MethodGet, shared.V2ChatOrigin+channel, nil))
+	for _, link := range []string{
+		`href="https://mm.example:28443/sso/v2/account">Account`,
+		`href="https://mm.example:28443/sso/v2/signout?return=` + url.QueryEscape(shared.V2ChatOrigin+"/public"+channel) + `" data-return=`,
+		`class="open" href="/osai/channels/`,
+	} {
+		if !strings.Contains(member.Body.String(), link) {
+			t.Errorf("member page missing %q", link)
 		}
 	}
 	legacyHost := httptest.NewRecorder()
