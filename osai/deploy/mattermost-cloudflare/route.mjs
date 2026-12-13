@@ -76,6 +76,25 @@ function edgeResponse(url, request, assets, warm) {
   return null;
 }
 
+// Edge cache: only Mattermost's versioned public app files (a content hash
+// in the file name) on the canonical host, never HTML, private or uncacheable
+// responses, or a response that sets a cookie.
+export function edgeCacheable(request, env) {
+  const url = new URL(request.url);
+  return request.method === "GET" && url.origin === env.OSAI_MM_ORIGIN && url.pathname.startsWith("/static/") &&
+    url.search === "" && !request.headers.has("Range") &&
+    /(^|[._-])[0-9a-f]{8,}([._-]|$)/i.test(url.pathname.slice(url.pathname.lastIndexOf("/") + 1));
+}
+
+export function edgeStorable(response) {
+  const cache = (response.headers.get("Cache-Control") ?? "").toLowerCase();
+  const age = Number(/(?:^|[\s,])max-age=(\d+)/.exec(cache)?.[1] ?? 0);
+  return response.status === 200 && /(?:^|[\s,])public(?:$|[\s,])/.test(cache) && age >= 86400 &&
+    !/private|no-store|no-cache/.test(cache) && !response.headers.has("Set-Cookie") &&
+    !(response.headers.get("Content-Type") ?? "").toLowerCase().startsWith("text/html") &&
+    response.headers.get("Vary") !== "*";
+}
+
 export async function routeRequest(request, env, forward, assets = {}, waitUntil = () => {}) {
   const url = new URL(request.url);
   if (url.origin !== env.OSAI_MM_ORIGIN && url.origin !== env.OSAI_MM_LEGACY_ORIGIN) {

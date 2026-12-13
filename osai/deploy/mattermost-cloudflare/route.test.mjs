@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { routeRequest } from "./route.mjs";
+import { edgeCacheable, edgeStorable, routeRequest } from "./route.mjs";
 
 const env = {
   OSAI_MM_ORIGIN: "https://mm.osaid.io",
@@ -77,4 +77,27 @@ test("a guest's status is answered at the edge", async () => {
   assert.equal(evil.headers.get("Access-Control-Allow-Origin"), null);
   const member = await route("/sso/v2/session", { cookie: "MMAUTHTOKEN=t" });
   assert.deepEqual(member.seen, ["/plugins/org.osaidefense.sso/v2/session"]);
+});
+
+test("edge cache holds only versioned public app files on the canonical host", () => {
+  const ok = (path, init = {}, origin = env.OSAI_MM_ORIGIN) => edgeCacheable(new Request(origin + path, init), env);
+  assert.equal(ok("/static/main.3f2a9c1e7b5d4a6f8e90.js"), true);
+  assert.equal(ok("/static/plugins/org.osaidefense.sso/org.osaidefense.sso_9e1c2b3a4d5f6071_bundle.js"), true);
+  assert.equal(ok("/static/images/logo.png"), false, "unversioned");
+  assert.equal(ok("/static/main.3f2a9c1e7b5d4a6f8e90.js?x=1"), false);
+  assert.equal(ok("/static/main.3f2a9c1e7b5d4a6f8e90.js", {}, env.OSAI_MM_LEGACY_ORIGIN), false);
+  assert.equal(ok("/static/main.3f2a9c1e7b5d4a6f8e90.js", { method: "HEAD" }), false);
+  assert.equal(ok("/static/main.3f2a9c1e7b5d4a6f8e90.js", { headers: { Range: "bytes=0-1" } }), false);
+  assert.equal(ok("/api/v4/users/me"), false);
+
+  const store = (headers, status = 200) => edgeStorable(new Response("x", { status, headers }));
+  const js = { "Content-Type": "application/javascript" };
+  assert.equal(store({ ...js, "Cache-Control": "max-age=31556926, public" }), true);
+  assert.equal(store({ ...js, "Cache-Control": "public, max-age=600" }), false, "short");
+  assert.equal(store({ ...js, "Cache-Control": "max-age=31556926" }), false, "not public");
+  assert.equal(store({ ...js, "Cache-Control": "public, max-age=31556926, no-cache" }), false);
+  assert.equal(store({ ...js, "Cache-Control": "private, max-age=31556926" }), false);
+  assert.equal(store({ ...js, "Cache-Control": "public, max-age=31556926", "Set-Cookie": "a=b" }), false);
+  assert.equal(store({ "Content-Type": "text/html", "Cache-Control": "public, max-age=31556926" }), false);
+  assert.equal(store({ ...js, "Cache-Control": "public, max-age=31556926" }, 206), false);
 });
