@@ -117,7 +117,7 @@ export const formScript = `(function () {
     error.textContent = '';
     if (signup && !$('email').value && $('login').value.indexOf('@') > 0) { $('email').value = $('login').value; }
     if (!signup && !$('login').value) { $('login').value = $('email').value; }
-    history.replaceState(null, '', '/sso/v2/' + next + location.search);
+    history.replaceState(null, '', '/sso/v2/' + next + location.search + location.hash);
     form.action = '/sso/v2/' + next;
     (signup ? $('email') : $('login')).focus();
   }
@@ -205,7 +205,8 @@ export const navScript = `(function () {
     var to = url.searchParams.get('redirect_to') || '/';
     if (!/^\\/(?![\\/\\\\])/.test(to)) { to = '/'; }
     var extra = url.searchParams.get('extra') === 'expired' ? '&extra=expired' : '';
-    return '/sso/v2/' + mode + '?return=' + encodeURIComponent(location.origin + to) + extra;
+    // Mattermost's redirect_to drops the page's fragment; the form keeps it.
+    return '/sso/v2/' + mode + '?return=' + encodeURIComponent(location.origin + to) + extra + location.hash;
   }
   ['pushState', 'replaceState'].forEach(function (name) {
     var original = history[name];
