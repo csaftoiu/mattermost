@@ -28,6 +28,7 @@ body{margin:0;color:var(--ink);font:16px/1.55 var(--sans)}
 .community-bar a:nth-child(2){min-width:107px}
 .community-bar a:nth-child(3){min-width:93px}
 .community-bar a:nth-child(4){min-width:96px}
+@media (min-width:561px) and (max-width:624px){.community-bar__inner,.community-bar nav{column-gap:clamp(8px,12.5vw - 62px,16px)}}
 @media (max-width:560px){.community-bar nav{display:grid;grid-template-columns:minmax(93px,max-content) max-content;column-gap:12px;row-gap:0}}
 main{max-width:26rem;margin:clamp(1.5rem,6vh,4rem) auto;padding:0 1.1rem}
 .card{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:clamp(1.25rem,4vw,2rem);box-shadow:0 1px 2px rgb(10 23 48/.06),0 8px 24px -12px rgb(10 23 48/.18)}
