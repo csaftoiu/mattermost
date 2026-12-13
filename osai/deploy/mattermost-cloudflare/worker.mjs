@@ -24,11 +24,17 @@ export class MattermostContainer extends DurableObject {
   ready = false;
   stored;
   pausedFor;
+  loaded = false;
 
   async fetch(request) {
     const container = this.ctx.container;
-    this.stored ??= await this.ctx.storage.get("release");
-    this.pausedFor ??= await this.ctx.storage.get("pausedFor");
+    if (!this.loaded) {
+      // Only this object writes these keys, so one read per object suffices.
+      const saved = await this.ctx.storage.get(["release", "pausedFor"]);
+      this.stored = saved.get("release");
+      this.pausedFor = saved.get("pausedFor");
+      this.loaded = true;
+    }
     const step = lifecycleStep({
       maintenance: this.env.OSAI_MM_MAINTENANCE === "1",
       running: container.running,

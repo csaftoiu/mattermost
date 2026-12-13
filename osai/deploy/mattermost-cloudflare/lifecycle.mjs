@@ -13,5 +13,9 @@ export function lifecycleStep({ maintenance, running, stored, pausedFor, release
   // That holds after it stops by itself too (idle), and for a namespace that
   // has never run this release.
   if (running) return stored === release ? "serve" : "mismatch";
-  return stored === release || pausedFor === release ? "start" : "mismatch";
+  // A recorded pause names the one release that may start next: once a
+  // pause for another release has seen the container stopped, the release
+  // that last ran needs its own pause again before it may restart.
+  if (pausedFor !== undefined) return pausedFor === release ? "start" : "mismatch";
+  return stored === release ? "start" : "mismatch";
 }

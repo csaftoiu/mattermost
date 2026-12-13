@@ -12,6 +12,7 @@ test("the Worker starts only a release a pause cleared and never replaces a cont
   assert.equal(step(false, false, "r1", "r2"), "start", "this release's pause saw it stopped");
   assert.equal(step(false, false, undefined, "r2"), "start");
   assert.equal(step(false, false, "r2"), "start", "same release after idle");
+  assert.equal(step(false, false, "r2", "r3"), "mismatch", "r3's pause stopped it: r2 needs its own pause to come back");
   assert.equal(step(false, true, "r2"), "serve");
   assert.equal(step(false, true, "r1", "r2"), "mismatch");
   assert.equal(step(false, true, undefined), "mismatch", "started before releases were recorded");

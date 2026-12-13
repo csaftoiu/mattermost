@@ -29,14 +29,15 @@ function object({ maintenance = true, running = true, stored = "old", failSignal
     getTcpPort: () => ({ fetch: async () => new Response("ok") }),
   };
   const storage = new Map(stored ? [["release", stored]] : []);
+  const reads = [];
   const ctx = {
     container,
-    storage: { get: async (k) => storage.get(k), put: async (k, v) => { storage.set(k, v); }, delete: async (k) => storage.delete(k) },
+    storage: { get: async (k) => (reads.push(k), Array.isArray(k) ? new Map(k.filter((x) => storage.has(x)).map((x) => [x, storage.get(x)])) : storage.get(k)), put: async (k, v) => { storage.set(k, v); }, delete: async (k) => storage.delete(k) },
   };
   const env = { OSAI_MM_MAINTENANCE: maintenance ? "1" : "", OSAI_MM_ORIGIN: "https://mm.example" };
   const object = new MattermostContainer(ctx, env);
   const ask = async () => (await object.fetch(new Request("https://mm.example/api/v4/system/ping")));
-  return { object, container, calls, storage, env, ask };
+  return { object, container, calls, storage, env, ask, reads };
 }
 
 function paused(options) {
@@ -69,7 +70,7 @@ test("a failed signal is reported and retried; nothing is forced", async () => {
 
 test("an old release that stops by itself stays held until this release's pause sees it stopped", async () => {
   for (const stored of ["old", undefined]) {
-    const { calls, storage, env, ask } = object({ maintenance: false, running: false, stored });
+    const { calls, storage, env, ask, reads } = object({ maintenance: false, running: false, stored });
     assert.equal((await ask()).status, 503, "idle stop or fresh namespace: no start without a pause");
     assert.deepEqual(calls, []);
     env.OSAI_MM_MAINTENANCE = "1";
@@ -79,5 +80,7 @@ test("an old release that stops by itself stays held until this release's pause 
     assert.deepEqual(calls, ["start"]);
     assert.ok(storage.get("release") && storage.get("release") !== stored, "the new release is recorded");
     assert.equal(storage.has("pausedFor"), false, "used up by the start");
+    await ask();
+    assert.equal(reads.length, 1, "storage read once per object");
   }
 });
