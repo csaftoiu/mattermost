@@ -19,12 +19,16 @@ const css = `
 *{box-sizing:border-box}
 html{background:var(--ivory)}
 body{margin:0;color:var(--ink);font:16px/1.55 var(--sans)}
-.community-bar{background:var(--ivory);border-bottom:1px solid var(--rule);font:.875rem var(--sans)}
-.community-bar__inner{width:100%;max-width:1240px;margin-inline:auto;padding-inline:clamp(1.1rem,.6rem + 2.4vw,2.5rem)}
-.community-bar__inner,.community-bar nav{display:flex;align-items:center;gap:1rem}
+.community-bar{background:var(--ivory);border-bottom:1px solid var(--rule);font:14px var(--sans)}
+.community-bar__inner{width:100%;max-width:1240px;margin-inline:auto;padding-inline:clamp(17.6px,9.6px + 2.4vw,40px)}
+.community-bar__inner,.community-bar nav{display:flex;align-items:center;gap:16px}
 .community-bar a{display:inline-flex;align-items:center;min-height:44px;border-radius:8px;color:var(--navy);font-weight:600;white-space:nowrap;text-decoration:none}
 .community-bar a:hover{background:var(--hover);text-decoration:underline}
-@media (max-width:560px){.community-bar nav{display:grid;grid-template-columns:repeat(2,max-content);column-gap:.75rem;row-gap:0}}
+.community-bar a:nth-child(1){min-width:64px}
+.community-bar a:nth-child(2){min-width:107px}
+.community-bar a:nth-child(3){min-width:93px}
+.community-bar a:nth-child(4){min-width:96px}
+@media (max-width:560px){.community-bar nav{display:grid;grid-template-columns:minmax(93px,max-content) max-content;column-gap:12px;row-gap:0}}
 main{max-width:26rem;margin:clamp(1.5rem,6vh,4rem) auto;padding:0 1.1rem}
 .card{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:clamp(1.25rem,4vw,2rem);box-shadow:0 1px 2px rgb(10 23 48/.06),0 8px 24px -12px rgb(10 23 48/.18)}
 h1{font:750 1.9rem/1.15 var(--serif);color:var(--navy);margin:0 0 .35rem;letter-spacing:-.015em}

@@ -11,15 +11,27 @@
     *{box-sizing:border-box}
     body{margin:0}
     /* The sites' shared bar: same as the website, forum and sign-in screen. */
-    .community-bar{background:#fbf8f1;border-bottom:1px solid #e3dccb;font-size:.875rem}
-    .community-bar__inner,.community-bar nav,.auth{display:flex;align-items:center;gap:1rem}
-    .community-bar__inner{justify-content:space-between;max-width:1240px;margin-inline:auto;padding-inline:clamp(1.1rem,.6rem + 2.4vw,2.5rem)}
+    .community-bar{background:#fbf8f1;border-bottom:1px solid #e3dccb;font-size:14px}
+    .community-bar__inner,.community-bar nav,.auth{display:flex;align-items:center;gap:16px}
+    .community-bar__inner{justify-content:space-between;max-width:1240px;margin-inline:auto;padding-inline:clamp(17.6px,9.6px + 2.4vw,40px)}
     .community-bar a{display:inline-flex;align-items:center;min-height:44px;border-radius:8px;color:#0a1730;font-weight:600;white-space:nowrap;text-decoration:none}
     .community-bar a:hover{background:#f4efe3;text-decoration:underline}
     .community-bar [aria-current]{color:#1749cc}
     .community-bar [aria-current],.auth a:first-child{font-weight:700}
+    /* Every slot is as wide as its label in Public Sans or the system fallback,
+       whichever is wider, so nothing moves when the web font arrives (as Forum). */
+    .community-bar nav a:nth-child(1){min-width:64px}
+    .community-bar nav a:nth-child(2){min-width:107px}
+    .community-bar nav a:nth-child(3){min-width:93px}
+    .community-bar nav a:nth-child(4){min-width:96px}
+    .auth a:only-child{min-width:55px}
+    .auth a:first-child:not(:only-child){min-width:64px}
+    .auth a:last-child:not(:only-child){min-width:67px}
+    @media (min-width:561px) and (max-width:624px){
+      .community-bar__inner,.community-bar nav,.auth{column-gap:clamp(8px,12.5vw - 62px,16px)}
+    }
     @media (max-width:560px){
-      .community-bar nav{display:grid;grid-template-columns:repeat(2,max-content);column-gap:.75rem;row-gap:0}
+      .community-bar nav{display:grid;grid-template-columns:minmax(93px,max-content) max-content;column-gap:12px;row-gap:0}
       .auth{flex-direction:column;align-items:flex-start;gap:0}
       .auth a{white-space:normal}
     }
