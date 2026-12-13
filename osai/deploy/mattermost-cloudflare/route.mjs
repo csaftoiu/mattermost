@@ -185,6 +185,11 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
           if (canonical) head.prepend('<script src="/sso/v2/nav.js"></script>', { html: true });
           head.append('<link rel="stylesheet" href="/sso/theme.css">', { html: true });
         },
+      }).on("#initialPageLoadingScreen > .LoadingScreen__background > svg", {
+        // The splash's faint texture is ~690 KB of SVG ahead of its logo, so
+        // the browser paints a blank textured screen before the logo arrives.
+        // Without it the logo paints first; the splash keeps its colour and fade.
+        element(texture) { texture.remove(); },
       }).transform(response);
     }
     return response;
