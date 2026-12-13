@@ -80,3 +80,6 @@ body.osai-page { margin: 0; background: var(--osai-ivory); color: var(--osai-ink
    clicks until hidden at the end. Keep the readiness signal and the
    end-of-fade hiding; only make the fade brief. */
 #initialPageLoadingScreen.LoadingScreen--loaded { transition: opacity 120ms ease-in, visibility 120ms step-end; }
+/* The splash's first paint is a blank white screen until its logo fades in;
+   give it the sites' ivory so moving from the reader or form is not a white flash. */
+@media (prefers-color-scheme: light) { #initialPageLoadingScreen.LoadingScreen { --background-color: var(--osai-ivory); } }
