@@ -44,7 +44,7 @@ const readerScript = `(function(){function r(e){var a=e.target.closest&&e.target
 var readerPolicy = func() string {
 	sum := sha256.Sum256([]byte(readerScript))
 	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
-		"'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		"'; connect-src 'self'; font-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 }()
 
 type settings struct {
