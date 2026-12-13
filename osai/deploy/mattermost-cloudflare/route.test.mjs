@@ -122,6 +122,13 @@ test("a guest's status is answered at the edge", async () => {
     headers: { Origin: "https://evil.example" },
   }), env, async () => new Response("{}"));
   assert.equal(evil.headers.get("Access-Control-Allow-Origin"), null);
+  for (const [origin, allowed] of [["https://osaid.io", true], ["https://forum.osaid.io", true], ["https://chat.osaid.io", true],
+    ["https://www.osaid.io", false], ["https://osaid.test", false], ["https://mm.osaid.io", false]]) {
+    const res = await routeRequest(new Request("https://mm.osaid.io/sso/v2/session", { headers: { Origin: origin } }), env,
+      async () => assert.fail("answered at the edge"));
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), allowed ? origin : null, origin);
+    assert.equal(res.headers.get("Access-Control-Allow-Credentials"), allowed ? "true" : null, origin);
+  }
   const member = await route("/sso/v2/session", { cookie: "MMAUTHTOKEN=t" });
   assert.deepEqual(member.seen, ["/plugins/org.osaidefense.sso/v2/session"]);
 });
