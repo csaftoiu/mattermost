@@ -23,14 +23,17 @@ export class MattermostContainer extends DurableObject {
   inflight = 0;
   ready = false;
   stored;
+  pausedFor;
 
   async fetch(request) {
     const container = this.ctx.container;
     this.stored ??= await this.ctx.storage.get("release");
+    this.pausedFor ??= await this.ctx.storage.get("pausedFor");
     const step = lifecycleStep({
       maintenance: this.env.OSAI_MM_MAINTENANCE === "1",
       running: container.running,
       stored: this.stored,
+      pausedFor: this.pausedFor,
       release: imageRelease,
     });
     if (step === "stop" || step === "stopped") {
@@ -39,11 +42,15 @@ export class MattermostContainer extends DurableObject {
       const state = step === "stopped" ? "stopped" : this.stopFailed ? "stop-failed" : "running";
       if (step === "stop") {
         this.stopping ??= this.stop().finally(() => { this.stopping = undefined; });
+      } else if (this.pausedFor !== imageRelease) {
+        // This release's pause saw no container: it alone may start one.
+        await this.ctx.storage.put("pausedFor", imageRelease);
+        this.pausedFor = imageRelease;
       }
       return paused(state, "Mattermost is paused for a release");
     }
     if (step === "mismatch") {
-      console.error("release mismatch: pause required", { running: this.stored ?? null, worker: imageRelease });
+      console.error("release mismatch: pause required", { running: container.running, started: this.stored ?? null, worker: imageRelease });
       return paused(null, "Mattermost temporarily unavailable");
     }
     if (step === "start" || !this.ready) {
@@ -92,6 +99,8 @@ export class MattermostContainer extends DurableObject {
     if (!container.running) {
       await this.ctx.storage.put("release", imageRelease);
       this.stored = imageRelease;
+      await this.ctx.storage.delete("pausedFor");
+      this.pausedFor = undefined;
       container.start({
         image: container.images.base,
         instance: "basic",

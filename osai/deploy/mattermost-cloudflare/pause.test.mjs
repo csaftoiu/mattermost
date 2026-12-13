@@ -13,22 +13,35 @@ export function resolve(specifier, context, next) {
 globalThis.scheduler = { wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 const { MattermostContainer } = await import("./worker.mjs");
 
-function paused({ failSignals = 0 } = {}) {
+function object({ maintenance = true, running = true, stored = "old", failSignals = 0 } = {}) {
   const calls = [];
   const container = {
-    running: true,
+    running,
     monitor: () => new Promise(() => {}),
     signal: (n) => {
       calls.push(`signal ${n}`);
       if (failSignals-- > 0) throw new Error("signal refused");
     },
-    start: () => calls.push("start"),
+    start: () => { calls.push("start"); container.running = true; },
     destroy: () => calls.push("destroy"),
+    images: { base: "image" },
+    setInactivityTimeout: async () => {},
+    getTcpPort: () => ({ fetch: async () => new Response("ok") }),
   };
-  const ctx = { container, storage: { get: async () => "old" } };
-  const object = new MattermostContainer(ctx, { OSAI_MM_MAINTENANCE: "1" });
-  const ask = async () => (await object.fetch(new Request("https://mm.example/api/v4/system/ping"))).headers;
-  return { object, container, calls, ask };
+  const storage = new Map(stored ? [["release", stored]] : []);
+  const ctx = {
+    container,
+    storage: { get: async (k) => storage.get(k), put: async (k, v) => { storage.set(k, v); }, delete: async (k) => storage.delete(k) },
+  };
+  const env = { OSAI_MM_MAINTENANCE: maintenance ? "1" : "", OSAI_MM_ORIGIN: "https://mm.example" };
+  const object = new MattermostContainer(ctx, env);
+  const ask = async () => (await object.fetch(new Request("https://mm.example/api/v4/system/ping")));
+  return { object, container, calls, storage, env, ask };
+}
+
+function paused(options) {
+  const o = object(options);
+  return { ...o, ask: async () => (await o.ask()).headers };
 }
 
 test("a pause sends one graceful signal, shared and never repeated", async () => {
@@ -52,4 +65,19 @@ test("a failed signal is reported and retried; nothing is forced", async () => {
   container.running = false;
   assert.equal((await ask()).get("X-OSAI-Container"), "stopped");
   assert.ok(!calls.includes("start") && !calls.includes("destroy"));
+});
+
+test("an old release that stops by itself stays held until this release's pause sees it stopped", async () => {
+  for (const stored of ["old", undefined]) {
+    const { calls, storage, env, ask } = object({ maintenance: false, running: false, stored });
+    assert.equal((await ask()).status, 503, "idle stop or fresh namespace: no start without a pause");
+    assert.deepEqual(calls, []);
+    env.OSAI_MM_MAINTENANCE = "1";
+    assert.equal((await ask()).headers.get("X-OSAI-Container"), "stopped");
+    env.OSAI_MM_MAINTENANCE = "";
+    assert.equal((await ask()).status, 200, "resume starts the release");
+    assert.deepEqual(calls, ["start"]);
+    assert.ok(storage.get("release") && storage.get("release") !== stored, "the new release is recorded");
+    assert.equal(storage.has("pausedFor"), false, "used up by the start");
+  }
 });
