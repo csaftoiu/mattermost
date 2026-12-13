@@ -117,6 +117,33 @@ export function edgeStorable(response) {
     response.headers.get("Vary") !== "*";
 }
 
+// The SSO plugin answers a signed-in prompt=none by recording this browser's
+// grant and sending it on to Mattermost's own authorize endpoint, which issues
+// the code. Take that one hop here with the same request headers, so the
+// browser goes straight to the site's callback. Only that exact hop is taken.
+async function completeAuthorize(response, origin, headers, forward) {
+  const location = response.headers.get("Location") ?? "";
+  if (response.status !== 302 || !location.startsWith(origin + "/oauth/authorize?") ||
+      new URL(location).pathname !== "/oauth/authorize" || new URL(location).searchParams.has("prompt")) {
+    return response;
+  }
+  await response.body?.cancel();
+  let issued;
+  try {
+    issued = await forward(new Request(location, { headers, redirect: "manual" }));
+  } catch {
+    // Whether a code was issued is unknown: never ask again; the site starts over.
+    return unavailable();
+  }
+  const out = new Headers(issued.headers);
+  out.delete("Set-Cookie");
+  for (const cookie of [...response.headers.getSetCookie(), ...issued.headers.getSetCookie()]) {
+    out.append("Set-Cookie", cookie);
+  }
+  out.set("Cache-Control", "no-store");
+  return new Response(issued.body, { status: issued.status, statusText: issued.statusText, headers: out });
+}
+
 export async function routeRequest(request, env, forward, assets = {}, waitUntil = () => {}) {
   const url = new URL(request.url);
   if (url.origin !== env.OSAI_MM_ORIGIN && url.origin !== env.OSAI_MM_LEGACY_ORIGIN) {
@@ -126,6 +153,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
     return unavailable();
   }
   const canonical = url.origin === env.OSAI_MM_ORIGIN;
+  let silentAuthorize = false;
   if (canonical) {
     const edge = edgeResponse(url, request, assets, () => waitUntil(
       forward(new Request(new URL("/api/v4/system/ping", url))).then((r) => r.body?.cancel(), () => {}),
@@ -147,6 +175,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
   if (canonical && browserRead && url.pathname === "/oauth/authorize" && url.searchParams.get("prompt") === "none") {
     // prompt=none: answered by the SSO plugin, never a login page.
     url.pathname = ssoPlugin + "/v2/authorize";
+    silentAuthorize = request.method === "GET";
   } else if (canonical && request.method === "POST" && url.pathname === "/api/v4/users/logout") {
     // Mattermost's own "Log out" is a shared sign-out.
     url.pathname = ssoPlugin + "/v2/api/v1/logout";
@@ -181,6 +210,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
   try {
     const forwarded = new Request(url, request);
     const response = await forward(new Request(forwarded, { headers }));
+    if (silentAuthorize) return await completeAuthorize(response, url.origin, headers, forward);
     if (browserRead && !reader && response.headers.get("Content-Type")?.startsWith("text/html")) {
       return new HTMLRewriter().on("head", {
         element(head) {

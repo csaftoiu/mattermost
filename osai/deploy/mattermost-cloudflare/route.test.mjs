@@ -109,6 +109,64 @@ test("prompt=none and native logout reach the SSO plugin", async () => {
   assert.deepEqual(logout.seen, ["/plugins/org.osaidefense.sso/v2/api/v1/logout"]);
 });
 
+test("a signed-in prompt=none takes the plugin's one hop to Mattermost's authorize at the edge", async () => {
+  const query = "response_type=code&client_id=a&redirect_uri=https%3A%2F%2Fforum.osaid.io%2Fauth%2Fosai%2Fcallback&state=s";
+  const native = `https://mm.osaid.io/oauth/authorize?${query}`;
+  const callback = "https://forum.osaid.io/auth/osai/callback?code=c&state=s";
+  const silent = async (pluginAnswer, { method = "GET", issue } = {}) => {
+    const seen = [];
+    const response = await routeRequest(new Request(`https://mm.osaid.io/oauth/authorize?${query}&prompt=none`, {
+      method, redirect: "manual", headers: { Cookie: "MMAUTHTOKEN=t; osai_s=h", "CF-Connecting-IP": "203.0.113.9" },
+    }), env, async (up) => {
+      seen.push({ path: new URL(up.url).pathname + new URL(up.url).search, cookie: up.headers.get("Cookie"),
+        ip: up.headers.get("X-Real-IP"), redirect: up.redirect });
+      if (seen.length === 1) return pluginAnswer();
+      if (issue) return issue();
+      return new Response("<a>Found</a>", { status: 302, headers: {
+        Location: callback, "Content-Type": "text/html", "Set-Cookie": "native=1; Path=/" } });
+    });
+    return { response, seen };
+  };
+  const hop = (location = native, extra = {}) => () =>
+    new Response(null, { status: 302, headers: { Location: location, ...extra } });
+
+  const ok = await silent(hop(native, { "Set-Cookie": "plugin=1; Path=/" }));
+  assert.equal(ok.response.status, 302);
+  assert.equal(ok.response.headers.get("Location"), callback);
+  assert.equal(ok.response.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(ok.response.headers.getSetCookie(), ["plugin=1; Path=/", "native=1; Path=/"]);
+  assert.equal(await ok.response.text(), "<a>Found</a>", "the redirect is passed on untouched");
+  assert.deepEqual(ok.seen, [
+    { path: `/plugins/org.osaidefense.sso/v2/authorize?${query}&prompt=none`, cookie: "MMAUTHTOKEN=t; osai_s=h", ip: "203.0.113.9", redirect: "manual" },
+    { path: `/oauth/authorize?${query}`, cookie: "MMAUTHTOKEN=t; osai_s=h", ip: "203.0.113.9", redirect: "manual" },
+  ]);
+
+  for (const other of [
+    "https://forum.osaid.io/auth/osai/callback?error=login_required&state=s",
+    `https://legacy.example/oauth/authorize?${query}`,
+    `https://mm.osaid.io.evil.example/oauth/authorize?${query}`,
+    `https://mm.osaid.io/oauth/authorize/x?${query}`,
+    `https://mm.osaid.io/oauth/authorize?${query}&prompt=none`,
+    `/oauth/authorize?${query}`,
+  ]) {
+    const res = await silent(hop(other));
+    assert.equal(res.response.headers.get("Location"), other, other);
+    assert.equal(res.seen.length, 1, other);
+  }
+  const refused = await silent(() => new Response("unknown client or callback", { status: 400 }));
+  assert.equal(refused.response.status, 400);
+  assert.equal(refused.seen.length, 1);
+  const head = await silent(hop(), { method: "HEAD" });
+  assert.equal(head.response.headers.get("Location"), native);
+  assert.equal(head.seen.length, 1);
+
+  const lost = await silent(hop(), { issue: () => { throw new Error("connection lost"); } });
+  assert.equal(lost.response.status, 503, "an uncertain code issuance is never retried");
+  assert.equal(lost.seen.length, 2);
+  const declined = await silent(hop(), { issue: () => new Response("nope", { status: 500 }) });
+  assert.equal(declined.response.status, 500);
+});
+
 test("a guest's status is answered at the edge", async () => {
   const seen = [];
   const response = await routeRequest(new Request("https://mm.osaid.io/sso/v2/session", {

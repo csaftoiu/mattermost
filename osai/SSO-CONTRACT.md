@@ -109,7 +109,8 @@ the four origins; returns into the form itself fall back to `MM/`.
 - Status: `GET MM/sso/v2/session`, credentialed CORS for the exact site origins, `Vary: Origin`,
   `no-store`: `{"signed_in":true,"mm_user_id","username","display_name"}` or `{"signed_in":false}`.
 - Silent sign-in: `MM/oauth/authorize?<standard params>&prompt=none` (or `MM/sso/v2/authorize`).
-  With a session: 302 to the standard endpoint without `prompt` (trusted client, code at once).
+  With a session: 302 to the standard endpoint without `prompt` (trusted client, code at once);
+  on `MM/oauth/authorize` the edge takes that one hop itself, so the browser gets the code 302.
   Without: 302 `<redirect_uri>?error=login_required&state=<state>`, never a page. The
   `redirect_uri` must be one of the client's registered callbacks on a shared origin, else 400.
   A click-started sign-in is `auth.osaid.io/sso/signin?return=<SITE/auth/osai/login?return=R>`:
