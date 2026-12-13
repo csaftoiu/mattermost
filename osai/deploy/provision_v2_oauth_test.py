@@ -68,6 +68,15 @@ class Provision(unittest.TestCase):
         self.assertTrue(target.exists())
         self.assertEqual(calls.count(("POST", "/api/v4/users/logout")), 1)
 
+    def test_requests_name_the_tool(self):
+        sent = []
+        opener = mock.Mock()
+        opener.open.side_effect = lambda req, timeout: sent.append(req) or mock.MagicMock(
+            __enter__=lambda s: mock.Mock(status=200, headers={}, read=lambda: b"null"))
+        with mock.patch.object(prov.urllib.request, "build_opener", return_value=opener):
+            prov.api("https://fake.invalid", "GET", "/api/v4/system/ping")
+        self.assertEqual(sent[0].get_header("User-agent"), "osai-provision-v2-oauth/1")
+
 
 if __name__ == "__main__":
     unittest.main()

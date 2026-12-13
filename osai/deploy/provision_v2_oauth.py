@@ -26,7 +26,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def api(provider, method, path, *, body=None, token=None, expected=200):
-    headers = {"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest"}
+    # Names this tool: Cloudflare's browser check refuses Python's default agent (error 1010).
+    headers = {"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest",
+               "User-Agent": "osai-provision-v2-oauth/1"}
     if token:
         headers["Authorization"] = "Bearer " + token
     data = None if body is None else json.dumps(body).encode()
