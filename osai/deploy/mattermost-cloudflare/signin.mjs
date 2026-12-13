@@ -3,7 +3,8 @@
 // to Mattermost's own login and signup APIs, then completes at
 // /sso/v2/signin?return=..., where the SSO plugin validates the return.
 
-const sites = [
+// The four sites; the other three may read Mattermost's sign-in status.
+export const sites = [
   ["https://osaid.io/", "Website"],
   ["https://forum.osaid.io/", "Forum &amp; Wiki"],
   ["https://mm.osaid.io/", "Mattermost"],
@@ -23,7 +24,6 @@ body{margin:0;color:var(--ink);font:16px/1.55 var(--sans)}
 .community-bar__inner,.community-bar nav{display:flex;align-items:center;gap:1rem}
 .community-bar a{display:inline-flex;align-items:center;min-height:44px;border-radius:8px;color:var(--navy);font-weight:600;white-space:nowrap;text-decoration:none}
 .community-bar a:hover{background:var(--hover);text-decoration:underline}
-.community-bar a[aria-current]{color:var(--blue6);font-weight:700}
 @media (max-width:560px){.community-bar nav{display:grid;grid-template-columns:repeat(2,max-content);column-gap:.75rem;row-gap:0}}
 main{max-width:26rem;margin:clamp(1.5rem,6vh,4rem) auto;padding:0 1.1rem}
 .card{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:clamp(1.25rem,4vw,2rem);box-shadow:0 1px 2px rgb(10 23 48/.06),0 8px 24px -12px rgb(10 23 48/.18)}
@@ -35,7 +35,9 @@ input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(-
 button{width:100%;min-height:44px;margin-top:1.25rem;border:0;border-radius:8px;background:var(--blue);color:#fff;font:600 1rem var(--sans);cursor:pointer}
 button:hover{background:var(--blue6)}
 button[disabled]{opacity:.7;cursor:progress}
-.error{min-height:1.5em;margin:.75rem 0 0;color:#a3122a;font-weight:600}
+.error{margin:.75rem 0 0;color:#a3122a;font-weight:600}
+.error:empty{display:none}
+.hint{margin:.3rem 0 0;color:var(--ink3);font-size:.9rem}
 .alt{margin:1.1rem 0 0;color:var(--ink3);font-size:.95rem}
 .alt a,.forgot{color:var(--blue6);font-weight:600}
 .forgot{float:right;font-size:.875rem;font-weight:500;margin-top:.95rem}
@@ -43,7 +45,7 @@ button[disabled]{opacity:.7;cursor:progress}
 `;
 
 const bar = `<div class="community-bar"><div class="community-bar__inner"><nav aria-label="OSAI Defense sites">${
-  sites.map(([href, label]) => `<a href="${href}"${href === "https://mm.osaid.io/" ? ' aria-current="true"' : ""}>${label}</a>`).join("")
+  sites.map(([href, label]) => `<a href="${href}">${label}</a>`).join("")
 }</nav></div></div>`;
 
 export const formPolicy = [
@@ -77,7 +79,8 @@ export function formPage(mode) {
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}">
 <div id="mfa" hidden><label for="token">Authentication code</label>
-<input id="token" name="token" inputmode="numeric" autocomplete="one-time-code"></div>
+<input id="token" name="token" inputmode="numeric" autocomplete="one-time-code" aria-describedby="token-hint">
+<p class="hint" id="token-hint">Enter the code from your authenticator app.</p></div>
 <button id="submit" type="submit" disabled>${signup ? "Create account" : "Sign in"}</button>
 <p class="error" id="error" role="alert" aria-live="assertive"></p>
 </form>
@@ -132,7 +135,7 @@ export const formScript = `(function () {
   function explain(d) {
     switch (d.id) {
       case 'mfa.validate_token.authenticate.app_error':
-        if ($('mfa').hidden) { $('mfa').hidden = false; $('token').focus(); return 'Enter the code from your authenticator app.'; }
+        if ($('mfa').hidden) { $('mfa').hidden = false; $('token').focus(); return ''; }
         return 'That code did not work. Try the current one.';
       case 'api.user.login.not_verified.app_error': return 'Please verify your email address first; check your inbox.';
       case 'api.user.login.inactive.app_error': return 'This account is deactivated.';

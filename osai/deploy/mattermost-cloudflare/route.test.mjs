@@ -47,7 +47,7 @@ test("the form paints at the edge when signed out and warms Mattermost", async (
   assert.match(form.response.headers.get("Content-Security-Policy"), /script-src 'self'/);
   const html = await form.response.text();
   assert.ok(!html.includes("alert(1)"), "the return is never written into the page");
-  assert.match(html, /aria-current="true">Mattermost</);
+  assert.ok(!html.includes("aria-current"), "the form belongs to all four sites");
 
   const signedIn = await route("/sso/v2/signup?return=x", { cookie: "MMAUTHTOKEN=t" });
   assert.deepEqual(signedIn.seen, ["/plugins/org.osaidefense.sso/v2/signup?return=x"]);
@@ -60,4 +60,21 @@ test("prompt=none and native logout reach the SSO plugin", async () => {
   assert.deepEqual(standard.seen, ["/oauth/authorize?client_id=a"]);
   const logout = await route("/api/v4/users/logout", { method: "POST", cookie: "MMAUTHTOKEN=t" });
   assert.deepEqual(logout.seen, ["/plugins/org.osaidefense.sso/v2/api/v1/logout"]);
+});
+
+test("a guest's status is answered at the edge", async () => {
+  const seen = [];
+  const response = await routeRequest(new Request("https://mm.osaid.io/sso/v2/session", {
+    headers: { Origin: "https://osaid.io", Cookie: "osai_s=stale" },
+  }), env, async (r) => { seen.push(r.url); return new Response("{}"); });
+  assert.deepEqual(seen, []);
+  assert.equal(await response.text(), '{"signed_in":false}');
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), "https://osaid.io");
+  assert.match(response.headers.get("Set-Cookie"), /^osai_s=; Domain=osaid.io; Path=\/; Max-Age=0/);
+  const evil = await routeRequest(new Request("https://mm.osaid.io/sso/v2/session", {
+    headers: { Origin: "https://evil.example" },
+  }), env, async () => new Response("{}"));
+  assert.equal(evil.headers.get("Access-Control-Allow-Origin"), null);
+  const member = await route("/sso/v2/session", { cookie: "MMAUTHTOKEN=t" });
+  assert.deepEqual(member.seen, ["/plugins/org.osaidefense.sso/v2/session"]);
 });

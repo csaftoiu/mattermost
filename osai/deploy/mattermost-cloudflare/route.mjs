@@ -1,4 +1,4 @@
-import { formPage, formPolicy, formRedirect, formScript, navScript } from "./signin.mjs";
+import { formPage, formPolicy, formRedirect, formScript, navScript, sites } from "./signin.mjs";
 
 const ssoPlugin = "/plugins/org.osaidefense.sso";
 const readerPlugin = "/plugins/org.osaidefense.public-reader";
@@ -47,6 +47,21 @@ function edgeResponse(url, request, assets, warm) {
     return staticResponse(formPage(mode), "text/html; charset=utf-8", "no-store", {
       "Content-Security-Policy": formPolicy, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
     });
+  }
+  if (url.pathname === "/sso/v2/session" && !hasSession(request.headers)) {
+    // A guest's status needs no Mattermost: answer here so site visits never wake it.
+    const headers = { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Origin" };
+    const origin = request.headers.get("Origin");
+    if (sites.some(([href]) => href === origin + "/" && href !== url.origin + "/")) {
+      headers["Access-Control-Allow-Origin"] = origin;
+      headers["Access-Control-Allow-Credentials"] = "true";
+    }
+    const response = new Response('{"signed_in":false}', { headers });
+    if ((request.headers.get("Cookie") ?? "").split(/;\s*/).some((part) => part.startsWith("osai_s="))) {
+      response.headers.append("Set-Cookie",
+        `osai_s=; Domain=${url.hostname.slice(url.hostname.indexOf(".") + 1)}; Path=/; Max-Age=0; Secure; SameSite=Lax`);
+    }
+    return response;
   }
   switch (url.pathname) {
     case "/sso/v2/form.js":
