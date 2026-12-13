@@ -8,7 +8,7 @@ import sourceSerif from "../../plugins/sso/server/assets/fonts/source-serif-4-la
 const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
 // Change whenever the image changes (plugins, Mattermost, start.go).
-const imageRelease = "sso-1.2.0+reader-1.2.0+live-grants+sites-bar.2";
+const imageRelease = "sso-1.2.0+reader-1.2.0+live-grants+sites-bar.2+edge-static";
 
 function paused(state, why) {
   return new Response(why, {
@@ -137,11 +137,28 @@ export class MattermostContainer extends DurableObject {
   }
 }
 
+// Mattermost's app files under /static/ are content-hashed and marked
+// long-lived: keep them in Cloudflare's edge cache so a first visit does not
+// pull megabytes of script through the container.
+function longLived(response) {
+  const cache = response.headers.get("Cache-Control") ?? "";
+  const age = Number(/max-age=(\d+)/.exec(cache)?.[1] ?? 0);
+  return response.status === 200 && /public/.test(cache) && age >= 86400 && !response.headers.has("Set-Cookie");
+}
+
 export default {
-  fetch(request, env, ctx) {
-    return routeRequest(
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const cacheable = request.method === "GET" && url.pathname.startsWith("/static/") && !request.headers.has("Range");
+    if (cacheable) {
+      const hit = await caches.default.match(request);
+      if (hit) return hit;
+    }
+    const response = await routeRequest(
       request, env, (upstream) => env.MATTERMOST.getByName("primary").fetch(upstream),
       { publicSans, sourceSerif }, (promise) => ctx.waitUntil(promise),
     );
+    if (cacheable && longLived(response)) ctx.waitUntil(caches.default.put(request, response.clone()));
+    return response;
   },
 };
