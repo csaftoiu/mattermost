@@ -19,39 +19,76 @@
     // the splash ready once, and only once, when this page has fetched the
     // channel's posts and shows them with the header and message box; the
     // theme then fades it. Any other page, an empty or slow channel, or a
-    // route change keeps Mattermost's own timing.
+    // route change keeps Mattermost's own timing. Opened at "/", the page may
+    // follow Mattermost's own first redirect, if it goes straight to a channel.
+    var CHANNEL_PAGE = /^\/([^/]+)\/channels\/([^/]+)\/?$/;
+    var POSTS = /^\/api\/v4\/(?:channels\/([a-z0-9]{26})\/posts|users\/(?:me|[a-z0-9]{26})\/channels\/([a-z0-9]{26})\/posts\/unread)$/;
+
+    // The channel whose posts this page fetched successfully, from the browser's
+    // own record of the request; null when unknown, failed or anything else.
+    function fetchedChannel(entry) {
+        if (entry.responseStatus !== 200 || (entry.initiatorType !== 'fetch' && entry.initiatorType !== 'xmlhttprequest')) {
+            return null;
+        }
+        var url = new URL(entry.name);
+        var m = url.origin === window.location.origin && POSTS.exec(url.pathname);
+        return m ? m[1] || m[2] : null;
+    }
+
     function revealWhenReady(store) {
         var splash = document.getElementById('initialPageLoadingScreen');
         var path = window.location.pathname;
-        var route = /^\/([^/]+)\/channels\/([^/]+)\/?$/.exec(path);
-        if (!splash || !route || !window.PerformanceObserver) {
+        var route = CHANNEL_PAGE.exec(path);
+        var fromRoot = path === '/' && Boolean(window.navigation);
+        if (!splash || !(route || fromRoot) || !window.PerformanceObserver) {
             return;
         }
         var fetched = {};
         var observer;
         var resources;
         var timer;
+        var navigations = 0;
         function done() {
             observer.disconnect();
             resources.disconnect();
             clearTimeout(timer);
+            if (window.navigation) {
+                window.navigation.removeEventListener('navigate', navigated);
+            }
+        }
+        // Any route change ends the watch, except the first one away from "/"
+        // when it lands on a channel page.
+        function navigated(event) {
+            navigations++;
+            var next = new URL(event.destination.url);
+            route = fromRoot && navigations === 1 && next.origin === window.location.origin && CHANNEL_PAGE.exec(next.pathname);
+            if (route) {
+                path = next.pathname;
+            } else {
+                done();
+            }
         }
         function check() {
             if (!splash.isConnected || splash.classList.contains('LoadingScreen--loaded') || window.location.pathname !== path) {
                 done();
                 return;
             }
+            if (!route) {
+                return;
+            }
             var state = store.getState().entities;
             var team = state.teams.teams[state.teams.currentTeamId];
             var channelId = state.channels.currentChannelId;
             var channel = state.channels.channels[channelId];
-            if (!team || team.name !== route[1] || !channel || channel.name !== route[2] || !fetched[channelId]) {
+            if (!team || team.name !== route[1] || !channel || channel.name !== route[2] ||
+                    channel.team_id !== team.id || !fetched[channelId]) {
                 return;
             }
             var header = document.getElementById('channelHeaderDropdownButton');
             var box = document.getElementById('post_textbox');
             var list = document.getElementById('postListContent');
-            if (!header || header.disabled || !header.getBoundingClientRect().height || !box || box.disabled || !list) {
+            if (!header || header.disabled || !header.getBoundingClientRect().height ||
+                    !box || box.disabled || !box.getBoundingClientRect().height || !list) {
                 return;
             }
             var posts = state.posts.posts;
@@ -68,14 +105,17 @@
         // the app already held.
         resources = new PerformanceObserver(function (list) {
             list.getEntries().forEach(function (entry) {
-                var m = /\/api\/v4\/(?:users\/[^/]+\/)?channels\/([a-z0-9]{26})\/posts/.exec(entry.name);
-                if (m) {
-                    fetched[m[1]] = true;
+                var id = fetchedChannel(entry);
+                if (id) {
+                    fetched[id] = true;
                 }
             });
             check();
         });
         resources.observe({type: 'resource', buffered: true});
+        if (window.navigation) {
+            window.navigation.addEventListener('navigate', navigated);
+        }
         observer = new MutationObserver(check);
         observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled']});
         timer = setTimeout(done, 15000);
