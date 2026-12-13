@@ -202,8 +202,12 @@ def transfer(directory, root, witness_path):
 
     def keys():
         result = command(*aws, "s3api", "list-objects-v2", "--bucket", bucket,
-                         "--output", "json", stdout=subprocess.PIPE)
-        return {entry["Key"] for entry in json.loads(result.stdout).get("Contents", [])}
+                         "--query", "Contents || `[]`", "--output", "json",
+                         stdout=subprocess.PIPE)
+        entries = json.loads(result.stdout)
+        if not isinstance(entries, list):
+            raise ValueError("R2 inventory did not return an array")
+        return {entry["Key"] for entry in entries}
 
     if keys() - source.keys():
         raise ValueError("destination bucket contains extra keys; review privately before removal")
