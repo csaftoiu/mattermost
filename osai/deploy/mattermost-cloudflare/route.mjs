@@ -1,3 +1,4 @@
+import { nativeLoading, nativeLoadingScript } from "./native-loading.mjs";
 import { assetRevision, formPage, formPolicy, formRedirect, formScript, navScript, sites } from "./signin.mjs";
 
 const ssoPlugin = "/plugins/org.osaidefense.sso";
@@ -95,7 +96,7 @@ function edgeResponse(url, request, assets, warm, paused) {
     case "/sso/v2/form.js":
       return staticResponse(formScript, "text/javascript; charset=utf-8", "public, max-age=300");
     case "/sso/v2/nav.js":
-      return staticResponse(navScript, "text/javascript; charset=utf-8", "public, max-age=300");
+      return staticResponse(navScript + nativeLoadingScript, "text/javascript; charset=utf-8", "public, max-age=300");
     case "/sso/v2/fonts/public-sans.woff2":
       return staticResponse(assets.publicSans, "font/woff2", "public, max-age=31536000, immutable");
     case "/sso/v2/fonts/source-serif-4.woff2":
@@ -282,6 +283,10 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
         element(head) {
           if (canonical) head.prepend(`<script src="/sso/v2/nav.js?v=${assetRevision}"></script>`, { html: true });
           head.append(`<link rel="stylesheet" href="/sso/theme.css?v=${themeVersion}">`, { html: true });
+        },
+      }).on("#initialPageLoadingScreen", {
+        element(splash) {
+          if (canonical) splash.before(nativeLoading, { html: true });
         },
       }).on("#initialPageLoadingScreen > .LoadingScreen__background > svg", {
         // The splash's faint texture is ~690 KB of SVG ahead of its logo, so
