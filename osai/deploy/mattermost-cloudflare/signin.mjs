@@ -170,11 +170,17 @@ export const formScript = `(function () {
           if (!r.ok) { error.textContent = explain(r.d); return false; }
           // The account exists now: any retry is a sign-in, never a second signup.
           $('login').value = email;
-          return login(email).then(function (ok) {
+          return login(email).catch(function () {
+            error.textContent = 'Could not reach the server to sign you in. Please try again.';
+            return false;
+          }).then(function (ok) {
             if (!ok) {
               var why = error.textContent;
+              var mfa = !$('mfa').hidden;
               setMode('signin');
-              error.textContent = 'Your account was created. ' + why;
+              $('mfa').hidden = !mfa;
+              error.textContent = 'Your account was created. ' + (why || 'Enter your authentication code to sign in.');
+              (mfa ? $('token') : $('password')).focus();
             }
             return ok;
           });
