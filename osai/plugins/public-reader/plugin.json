@@ -2,7 +2,7 @@
   "id": "org.osaidefense.public-reader",
   "name": "OSAI Defense Public Chat",
   "description": "Anonymous, read-only rendering for explicitly published OSAI Defense channels.",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "min_server_version": "11.7.16",
   "server": {
     "executables": {
