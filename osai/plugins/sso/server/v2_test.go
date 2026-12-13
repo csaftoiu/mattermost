@@ -111,6 +111,9 @@ func TestV2SigninWithoutSession(t *testing.T) {
 func TestV2SignoutRevokesAndRecords(t *testing.T) {
 	p, api := v2Plugin(t)
 	api.On("RevokeSession", "session").Return(nil).Twice()
+	api.On("GetSession", "session").Return(&model.Session{Id: "session", UserId: "ordinary"}, nil)
+	api.On("GetSession", "oauth").Return(&model.Session{Id: "oauth", UserId: "ordinary", IsOAuth: true}, nil)
+	api.On("RevokeSession", "oauth").Return(nil).Once()
 	api.On("KVDelete", chainedKey+"session").Return(nil)
 	api.On("KVGet", endedKey).Return(nil, nil).Twice()
 	api.On("KVCompareAndSet", endedKey, []byte(nil), mock.MatchedBy(func(b []byte) bool {
@@ -129,6 +132,8 @@ func TestV2SignoutRevokesAndRecords(t *testing.T) {
 	native := v2Do(p, http.MethodPost, "/v2/api/v1/logout", "session")
 	require.Equal(t, http.StatusOK, native.Code)
 	require.JSONEq(t, `{"status":"OK"}`, native.Body.String())
+	// A site revoking its exchanged OAuth token records nothing (KV mocks are Twice).
+	require.Equal(t, http.StatusOK, v2Do(p, http.MethodPost, "/v2/api/v1/logout", "oauth").Code)
 	api.AssertExpectations(t)
 }
 

@@ -269,8 +269,21 @@ func (p *Plugin) v2Authorize(w http.ResponseWriter, r *http.Request, cfg *config
 // the Mattermost cookies and the shared hint.
 func (p *Plugin) v2EndSession(c *plugin.Context, w http.ResponseWriter, userID string) bool {
 	if c.SessionId != "" {
-		// Record first: a recorded end for a session that then survives is
-		// harmless, an unrecorded end would leave other sites signed in.
+		// A site revoking its own exchanged OAuth token is not a sign-out: only
+		// browser sessions end grants. Record first: a recorded end for a session
+		// that then survives is harmless, an unrecorded one would leave sites signed in.
+		session, appErr := p.API.GetSession(c.SessionId)
+		if appErr != nil {
+			http.Error(w, "could not read Mattermost session", http.StatusServiceUnavailable)
+			return false
+		}
+		if session.IsOAuth {
+			if err := p.API.RevokeSession(c.SessionId); err != nil {
+				http.Error(w, "could not revoke Mattermost session", http.StatusServiceUnavailable)
+				return false
+			}
+			return true
+		}
 		if err := p.recordEnded(c.SessionId, userID, time.Now()); err != nil {
 			p.API.LogError("shared sign-out could not be recorded", "err", err.Error())
 			http.Error(w, "could not record sign-out", http.StatusServiceUnavailable)
