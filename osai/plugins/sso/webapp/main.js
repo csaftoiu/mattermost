@@ -22,7 +22,16 @@
         });
         // On the shared-authentication host (marked by the edge's nav.js) sign-in
         // and sign-out are handled there; the legacy trip below must not run.
-        if (window.osaiSharedAuth || inDesktopApp()) {
+        // There the sidebar's top carries the four sites, like every site's bar.
+        var shared = window.osaiSharedAuth;
+        if (shared && shared.sites && window.React) {
+            var h = window.React.createElement;
+            registry.registerLeftSidebarHeaderComponent(function () {
+                return h('nav', {className: 'osai-sites', 'aria-label': 'OSAI Defense sites'},
+                    shared.sites.map(function (s) { return h('a', {key: s[0], href: s[0]}, s[1]); }));
+            });
+        }
+        if (shared || inDesktopApp()) {
             return;
         }
         var SIGNOUT = 'osai_signout';

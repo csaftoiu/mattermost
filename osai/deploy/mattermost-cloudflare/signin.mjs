@@ -193,9 +193,10 @@ export const formScript = `(function () {
 
 // Runs first on every Mattermost page: the app's in-page moves to its own
 // login and signup routes go to the one shared screen, keeping redirect_to.
-// (Full page loads of those routes are redirected by formRedirect.)
+// (Full page loads of those routes are redirected by formRedirect.) It also
+// hands the SSO plugin's webapp the sites for its bar.
 export const navScript = `(function () {
-  window.osaiSharedAuth = true;
+  window.osaiSharedAuth = {sites: ${JSON.stringify(sites.map(([href, label]) => [href, label.replace("&amp;", "&")]))}};
   var modes = {'/login': 'signin', '/signup_user_complete': 'signup'};
   function target(raw) {
     var url = new URL(raw, location.href);

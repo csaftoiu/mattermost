@@ -146,7 +146,7 @@ func TestPublicReader(t *testing.T) {
 	for _, link := range []string{
 		`href="https://www.example"`, `href="https://forum.example"`, `href="https://chat.example/"`,
 		`href="https://mm.example:28443/sso/v2/signin?return=` + url.QueryEscape(shared.V2ChatOrigin+"/public"+channel+"?page=2&jump=%2B"),
-		`data-return="https://mm.example:28443/sso/v2/signup?return="`,
+		`data-return="https://mm.example:28443/sso/v2/signin?return="`,
 	} {
 		if !strings.Contains(newBody, link) {
 			t.Errorf("missing new-host link %q", link)

@@ -46,6 +46,11 @@ body, .app__body, #root { font-family: var(--osai-sans) !important; }
 .header-footer-route a { color: var(--osai-blue); }
 .hfroute-footer { background: transparent !important; color: var(--osai-ink-3) !important; }
 
+/* The four sites at the top of chat's sidebar (shared-authentication host). */
+.osai-sites { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 8px 16px 10px; font: 600 13px/1.6 var(--osai-sans); }
+.osai-sites a { color: rgba(var(--sidebar-text-rgb), .72) !important; text-decoration: none; }
+.osai-sites a:hover { color: var(--sidebar-text) !important; text-decoration: underline; }
+
 /* Account page served by this plugin. */
 body.osai-page { margin: 0; background: var(--osai-ivory); color: var(--osai-ink); font: 16px/1.6 var(--osai-sans); }
 .osai-bar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between;

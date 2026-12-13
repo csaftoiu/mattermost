@@ -379,7 +379,7 @@ func serve(api readerAPI, pub *settings, slots chan struct{}, signedIn bool, w h
 		if signedIn {
 			data.Auth = []authLink{{Text: "Account", Href: pub.V2ChatOrigin + "/sso/v2/account"}, shared("Sign out", "signout")}
 		} else {
-			data.Auth = []authLink{shared("Create account", "signup"), shared("Sign in", "signin")}
+			data.Auth = []authLink{shared("Sign in", "signin")}
 		}
 		data.Script = readerScript
 	} else if !signedIn {

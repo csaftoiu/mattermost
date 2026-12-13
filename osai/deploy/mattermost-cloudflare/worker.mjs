@@ -8,7 +8,7 @@ import sourceSerif from "../../plugins/sso/server/assets/fonts/source-serif-4-la
 const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
 // Change whenever the image changes (plugins, Mattermost, start.go).
-const imageRelease = "sso-1.2.0+reader-1.2.0+live-grants";
+const imageRelease = "sso-1.2.0+reader-1.2.0+live-grants+sites-bar";
 
 function paused(state, why) {
   return new Response(why, {
@@ -115,6 +115,9 @@ export class MattermostContainer extends DurableObject {
         enableInternet: true,
         env: {
           OSAI_MM_CONFIG_JSON: this.env.OSAI_MM_CONFIG_JSON,
+          // The only owner of this setting: no "Where would you like to view
+          // this?" chooser after signing in (environment overrides the config).
+          MM_SERVICESETTINGS_ENABLEDESKTOPLANDINGPAGE: "false",
           ...(this.env.OSAI_MM_POSTGRES_CA_PEM
             ? { OSAI_MM_POSTGRES_CA_PEM: this.env.OSAI_MM_POSTGRES_CA_PEM }
             : {}),
