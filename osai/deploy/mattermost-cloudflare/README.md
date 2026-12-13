@@ -1,6 +1,6 @@
 # Mattermost on Cloudflare
 
-This package runs the pinned Mattermost Team Edition image with the OSAI SSO and public-reader plugins. A single Durable Object named `primary` starts a single basic container. That keeps WebSocket events and presence on one Mattermost process. The instance can stop after six idle hours and starts again on demand.
+This package runs the pinned Mattermost Team Edition image with the OSAI SSO and public-reader plugins. A single Durable Object named `primary` starts a single basic container. That keeps WebSocket events and presence on one Mattermost process. The running instance is kept warm: an hourly Durable Object alarm, and every restart of the object, re-arm its six-hour idle timeout, only while its recorded release matches the Worker's and no pause is on. A pause, a release mismatch (a rollback before its pause) or a stopped container ends the alarm; it never starts, stops or replaces a container. A container that stops anyway starts again on demand under the rules below.
 
 Releases pause explicitly; the Worker never replaces a running container. To change the image or the private configuration:
 

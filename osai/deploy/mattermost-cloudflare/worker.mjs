@@ -7,6 +7,8 @@ import sourceSerif from "../../plugins/sso/server/assets/fonts/source-serif-4-la
 
 const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
+// The keep-warm alarm re-arms that idle timeout well before it can run out.
+const keepWarmEvery = 60 * 60 * 1000;
 // Change whenever the image changes (plugins, Mattermost, start.go).
 const imageRelease = "sso-1.2.0+reader-1.2.2+live-grants+sites-bar.2+edge-static+splash-ready";
 
@@ -28,8 +30,16 @@ export class MattermostContainer extends DurableObject {
   pausedFor;
   loaded = false;
 
-  async fetch(request) {
-    const container = this.ctx.container;
+  constructor(ctx, env) {
+    super(ctx, env);
+    // A restarted object (after a deploy, say) has no idle timeout: restore it
+    // before anything else runs, but only for this release's running container.
+    ctx.blockConcurrencyWhile(() => this.keepWarm().catch((error) => {
+      console.error("Mattermost keep-warm could not be restored", String(error));
+    }));
+  }
+
+  async step() {
     if (!this.loaded) {
       // Only this object writes these keys, so one read per object suffices.
       const saved = await this.ctx.storage.get(["release", "pausedFor"]);
@@ -37,13 +47,34 @@ export class MattermostContainer extends DurableObject {
       this.pausedFor = saved.get("pausedFor");
       this.loaded = true;
     }
-    const step = lifecycleStep({
+    return lifecycleStep({
       maintenance: this.env.OSAI_MM_MAINTENANCE === "1",
-      running: container.running,
+      running: this.ctx.container.running,
       stored: this.stored,
       pausedFor: this.pausedFor,
       release: imageRelease,
     });
+  }
+
+  // Keeps the one running container of this release warm: re-arms its idle
+  // timeout and checks again within the hour. A pause, another release or a
+  // stopped container ends the chain; this never starts or stops a container.
+  async keepWarm() {
+    if (await this.step() !== "serve") {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.container.setInactivityTimeout(inactivityTimeout);
+    await this.ctx.storage.setAlarm(Date.now() + keepWarmEvery);
+  }
+
+  async alarm() {
+    await this.keepWarm();
+  }
+
+  async fetch(request) {
+    const container = this.ctx.container;
+    const step = await this.step();
     if (step === "stop" || step === "stopped") {
       // The release pause: admit nothing and ask Mattermost to exit. Never
       // start, destroy or kill anything.
@@ -134,6 +165,7 @@ export class MattermostContainer extends DurableObject {
     const port = container.getTcpPort(portNumber);
     await waitForReadiness(port, upstream);
     this.ready = true;
+    await this.ctx.storage.setAlarm(Date.now() + keepWarmEvery);
   }
 }
 
