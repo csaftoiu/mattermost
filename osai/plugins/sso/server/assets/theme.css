@@ -76,3 +76,7 @@ body.osai-page { margin: 0; background: var(--osai-ivory); color: var(--osai-ink
 .osai-actions { display: flex; gap: .8rem; flex-wrap: wrap; margin-top: 1.5rem; }
 .osai-muted { color: var(--osai-ink-3); font-size: .92rem; }
 :focus-visible { outline: none; box-shadow: 0 0 0 3px var(--osai-paper), 0 0 0 6px var(--osai-blue); }
+/* Mattermost's splash fades for 400 ms after the app is ready and blocks
+   clicks until hidden at the end. Keep the readiness signal and the
+   end-of-fade hiding; only make the fade brief. */
+#initialPageLoadingScreen.LoadingScreen--loaded { transition: opacity 120ms ease-in, visibility 120ms step-end; }
