@@ -1,6 +1,8 @@
 import { formPage, formPolicy, formRedirect, formScript, navScript, sites } from "./signin.mjs";
 
 const ssoPlugin = "/plugins/org.osaidefense.sso";
+// Change with the SSO plugin's theme.css so browsers drop their hour-long copy.
+const themeVersion = "1.2.0-ready";
 const readerPlugin = "/plugins/org.osaidefense.public-reader";
 // Mattermost's signed-in team pages: /<team>/channels|messages|pl|threads/...
 // Team names are 2-64 of a-z, 0-9, - and _; Mattermost reserves the first
@@ -183,7 +185,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
       return new HTMLRewriter().on("head", {
         element(head) {
           if (canonical) head.prepend('<script src="/sso/v2/nav.js"></script>', { html: true });
-          head.append('<link rel="stylesheet" href="/sso/theme.css">', { html: true });
+          head.append(`<link rel="stylesheet" href="/sso/theme.css?v=${themeVersion}">`, { html: true });
         },
       }).on("#initialPageLoadingScreen > .LoadingScreen__background > svg", {
         // The splash's faint texture is ~690 KB of SVG ahead of its logo, so

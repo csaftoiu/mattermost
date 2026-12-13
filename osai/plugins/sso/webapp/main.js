@@ -14,9 +14,77 @@
         return Boolean(window.desktop) || /Mattermost\/|Electron\//.test(navigator.userAgent);
     }
 
+    // Mattermost keeps its splash up for at least a second after its script
+    // starts, even when the channel is already there. On a channel page, mark
+    // the splash ready once, and only once, when this page has fetched the
+    // channel's posts and shows them with the header and message box; the
+    // theme then fades it. Any other page, an empty or slow channel, or a
+    // route change keeps Mattermost's own timing.
+    function revealWhenReady(store) {
+        var splash = document.getElementById('initialPageLoadingScreen');
+        var path = window.location.pathname;
+        var route = /^\/([^/]+)\/channels\/([^/]+)\/?$/.exec(path);
+        if (!splash || !route || !window.PerformanceObserver) {
+            return;
+        }
+        var fetched = {};
+        var observer;
+        var resources;
+        var timer;
+        function done() {
+            observer.disconnect();
+            resources.disconnect();
+            clearTimeout(timer);
+        }
+        function check() {
+            if (!splash.isConnected || splash.classList.contains('LoadingScreen--loaded') || window.location.pathname !== path) {
+                done();
+                return;
+            }
+            var state = store.getState().entities;
+            var team = state.teams.teams[state.teams.currentTeamId];
+            var channelId = state.channels.currentChannelId;
+            var channel = state.channels.channels[channelId];
+            if (!team || team.name !== route[1] || !channel || channel.name !== route[2] || !fetched[channelId]) {
+                return;
+            }
+            var header = document.getElementById('channelHeaderDropdownButton');
+            var box = document.getElementById('post_textbox');
+            var list = document.getElementById('postListContent');
+            if (!header || header.disabled || !header.getBoundingClientRect().height || !box || box.disabled || !list) {
+                return;
+            }
+            var posts = state.posts.posts;
+            var shown = Array.prototype.some.call(list.querySelectorAll('[id^="post_"]'), function (el) {
+                var post = posts[el.id.slice(5)];
+                return post && post.channel_id === channelId && el.getBoundingClientRect().height > 0;
+            });
+            if (shown) {
+                splash.classList.add('osai-ready');
+                done();
+            }
+        }
+        // Posts count only once this page has fetched them, never from what
+        // the app already held.
+        resources = new PerformanceObserver(function (list) {
+            list.getEntries().forEach(function (entry) {
+                var m = /\/api\/v4\/(?:users\/[^/]+\/)?channels\/([a-z0-9]{26})\/posts/.exec(entry.name);
+                if (m) {
+                    fetched[m[1]] = true;
+                }
+            });
+            check();
+        });
+        resources.observe({type: 'resource', buffered: true});
+        observer = new MutationObserver(check);
+        observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled']});
+        timer = setTimeout(done, 15000);
+    }
+
     function Plugin() {}
 
     Plugin.prototype.initialize = function (registry, store) {
+        revealWhenReady(store);
         registry.registerMainMenuAction('Account (all OSAI sites)', function () {
             window.location.assign(BASE + '/account');
         });
