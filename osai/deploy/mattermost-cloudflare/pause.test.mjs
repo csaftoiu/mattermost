@@ -14,10 +14,25 @@ export function resolve(specifier, context, next) {
   return next(specifier, context);
 }`));
 globalThis.scheduler = { wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
-const { MattermostContainer } = await import("./worker.mjs");
+const { MattermostContainer, default: worker } = await import("./worker.mjs");
 const release = (await import("node:fs")).readFileSync(new URL("./worker.mjs", import.meta.url), "utf8").match(/const imageRelease = "([^"]+)"/)[1];
 
-function object({ maintenance = true, running = true, stored = "old", failSignals = 0 } = {}) {
+// One Durable Object namespace shared by the objects of a test.
+function namespace() {
+  const ns = {
+    objects: new Map(), gets: [],
+    idFromName: (name) => ({ name, equals: (other) => other.name === name }),
+    getByName: (name, options) => {
+      ns.gets.push([name, options]);
+      const o = ns.objects.get(name);
+      return o ? { containerRunning: () => o.object.containerRunning(), fetch: (r) => o.object.fetch(r) }
+        : { containerRunning: async () => false };
+    },
+  };
+  return ns;
+}
+
+function object({ maintenance = true, running = true, stored = "old", failSignals = 0, name = "primary-enam", ns = namespace() } = {}) {
   const calls = [];
   const warm = [];
   const container = {
@@ -36,6 +51,7 @@ function object({ maintenance = true, running = true, stored = "old", failSignal
   const storage = new Map(stored ? [["release", stored]] : []);
   const reads = [];
   const ctx = {
+    id: ns.idFromName(name),
     container,
     storage: { get: async (k) => (reads.push(k), Array.isArray(k) ? new Map(k.filter((x) => storage.has(x)).map((x) => [x, storage.get(x)])) : storage.get(k)), put: async (k, v) => { storage.set(k, v); }, delete: async (k) => storage.delete(k),
       setAlarm: async (at) => { alarm.at = at; warm.push(`alarm in ${Math.round((at - Date.now()) / 60000)}m`); },
@@ -43,8 +59,9 @@ function object({ maintenance = true, running = true, stored = "old", failSignal
     blockConcurrencyWhile: (fn) => { ctx.blocked = fn(); },
   };
   const alarm = { at: null };
-  const env = { OSAI_MM_MAINTENANCE: maintenance ? "1" : "", OSAI_MM_ORIGIN: "https://mm.example" };
+  const env = { OSAI_MM_MAINTENANCE: maintenance ? "1" : "", OSAI_MM_ORIGIN: "https://mm.example", MATTERMOST: ns };
   const object = new MattermostContainer(ctx, env);
+  ns.objects.set(name, { object, container, env, calls });
   const ask = async () => (await ctx.blocked, await object.fetch(new Request("https://mm.example/api/v4/system/ping")));
   const fire = async () => (await ctx.blocked, await object.alarm());
   return { object, container, calls, storage, env, ask, reads, warm, alarm, fire, ctx };
@@ -123,4 +140,66 @@ test("keep-warm ends on a pause, another release (rollback) or a stopped contain
     assert.equal(o.alarm.at, null, why);
     assert.deepEqual(o.calls, [], `${why}: no start, signal or destroy`);
   }
+});
+
+test("the Worker sends every request to the one current object, with its first-use location hint", async () => {
+  const ns = namespace();
+  const env = { OSAI_MM_ORIGIN: "https://mm.example", OSAI_MM_CONFIG_JSON: "{}", MATTERMOST: ns };
+  ns.getByName = (name, options) => (ns.gets.push([name, options]), { fetch: async () => new Response("ok") });
+  await worker.fetch(new Request("https://mm.example/api/v4/system/ping"), env, { waitUntil() {} });
+  assert.deepEqual(ns.gets, [["primary-enam", { locationHint: "enam" }]]);
+});
+
+test("a new object never starts while another object's container runs, nor when that cannot be confirmed", async () => {
+  for (const [why, other] of [["running", true], ["unconfirmed", undefined]]) {
+    const ns = namespace();
+    ns.objects.set("primary", { object: { containerRunning: async () => { if (other === undefined) throw new Error("unreachable"); return other; } } });
+    const o = object({ maintenance: true, running: false, stored: null, ns });
+    assert.equal((await o.ask()).headers.get("X-OSAI-Container"), "stopped", "staged paused");
+    o.env.OSAI_MM_MAINTENANCE = "";
+    assert.equal((await o.ask().catch(() => null)), null, `${why}: the start is refused`);
+    assert.deepEqual(o.calls, [], why);
+    assert.equal(o.storage.has("release"), false, `${why}: nothing recorded`);
+    assert.equal(o.storage.get("pausedFor"), release, `${why}: still cleared to start once the other stops`);
+  }
+});
+
+test("move to the new object and back: pause, switch while paused, resume; one container at a time", async () => {
+  const ns = namespace();
+  const old = object({ name: "primary", maintenance: false, running: true, stored: release, ns });
+  await old.ask();
+  assert.ok(old.alarm.at, "old object kept warm");
+  const running = () => [...ns.objects.values()].filter((o) => o.container?.running).length;
+  // 1. Pause the old object through the existing mechanism; its container exits.
+  old.env.OSAI_MM_MAINTENANCE = "1";
+  await old.ask();
+  await old.object.stopping;
+  assert.deepEqual(old.calls, ["signal 15"]);
+  old.container.running = false;
+  await old.fire();
+  assert.equal(old.alarm.at, null, "its keep-warm alarm is gone");
+  // 2. Still paused, requests now reach the new object: it is staged, never started.
+  const fresh = object({ name: "primary-enam", maintenance: true, running: false, stored: null, ns });
+  assert.equal((await fresh.ask()).headers.get("X-OSAI-Container"), "stopped");
+  assert.deepEqual(fresh.calls, []);
+  // 3. Resume: the new object starts once; the old one stays stopped, even when its alarm fires.
+  fresh.env.OSAI_MM_MAINTENANCE = "";
+  old.env.OSAI_MM_MAINTENANCE = "";
+  assert.equal((await fresh.ask()).status, 200);
+  assert.deepEqual(fresh.calls, ["start"]);
+  await old.fire();
+  assert.deepEqual(old.calls, ["signal 15"], "the old object never starts again by itself");
+  assert.equal(running(), 1);
+  // Rollback, the same steps in reverse: pause the new object, switch back while paused, resume.
+  fresh.env.OSAI_MM_MAINTENANCE = "1";
+  old.env.OSAI_MM_MAINTENANCE = "1";
+  await fresh.ask();
+  await fresh.object.stopping;
+  assert.deepEqual(fresh.calls, ["start", "signal 15"]);
+  fresh.container.running = false;
+  assert.equal((await old.ask()).headers.get("X-OSAI-Container"), "stopped");
+  old.env.OSAI_MM_MAINTENANCE = "";
+  assert.equal((await old.ask()).status, 200);
+  assert.deepEqual(old.calls, ["signal 15", "start"]);
+  assert.equal(running(), 1);
 });

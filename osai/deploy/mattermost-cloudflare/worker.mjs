@@ -9,6 +9,15 @@ const portNumber = 8065;
 const inactivityTimeout = 6 * 60 * 60 * 1000;
 // The keep-warm alarm re-arms that idle timeout well before it can run out.
 const keepWarmEvery = 60 * 60 * 1000;
+// The Durable Object that runs Mattermost. Every object that has ever run it
+// is listed: the current one starts a container only when all the others
+// report none, so two Mattermost processes never run at once. A location hint
+// only places an object on its first use, and only as a best effort.
+const primary = "primary-enam";
+const locationHints = { "primary-enam": "enam" };
+const objectNames = ["primary", "primary-enam"];
+const objectStub = (namespace, name) =>
+  namespace.getByName(name, locationHints[name] ? { locationHint: locationHints[name] } : undefined);
 // Change whenever the image changes (plugins, Mattermost, start.go).
 const imageRelease = "sso-1.2.0+reader-1.2.2+live-grants+sites-bar.2+edge-static+splash-ready";
 
@@ -70,6 +79,19 @@ export class MattermostContainer extends DurableObject {
 
   async alarm() {
     await this.keepWarm();
+  }
+
+  // Asked by the object about to start a container: is this one running?
+  async containerRunning() {
+    return this.ctx.container.running;
+  }
+
+  async othersStopped() {
+    for (const name of objectNames) {
+      if (this.env.MATTERMOST.idFromName(name).equals(this.ctx.id)) continue;
+      if (await objectStub(this.env.MATTERMOST, name).containerRunning() !== false) return false;
+    }
+    return true;
   }
 
   async fetch(request) {
@@ -136,6 +158,10 @@ export class MattermostContainer extends DurableObject {
     this.ready = false;
     const container = this.ctx.container;
     if (!container.running) {
+      if (!await this.othersStopped()) {
+        console.error("another Mattermost object still runs a container: pause it first");
+        throw new Error("another Mattermost object still runs a container");
+      }
       await this.ctx.storage.put("release", imageRelease);
       this.stored = imageRelease;
       await this.ctx.storage.delete("pausedFor");
@@ -177,7 +203,7 @@ export default {
       if (hit) return hit;
     }
     const response = await routeRequest(
-      request, env, (upstream) => env.MATTERMOST.getByName("primary").fetch(upstream),
+      request, env, (upstream) => objectStub(env.MATTERMOST, primary).fetch(upstream),
       { publicSans, sourceSerif }, (promise) => ctx.waitUntil(promise),
     );
     if (cacheable && edgeStorable(response)) ctx.waitUntil(caches.default.put(request, response.clone()));
