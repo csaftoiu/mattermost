@@ -4,6 +4,8 @@ import hmac
 import json
 import os
 from pathlib import Path
+import signal
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -91,6 +93,8 @@ def provision(operator_file, output_dir, provider, clients):
             callback = origin + suffix
             target = output_dir / (role + "-oauth.json")
             matches = [app for app in apps if app.get("name") == name]
+            if any(callback in (app.get("callback_urls") or []) for app in apps if app not in matches):
+                raise RuntimeError(f"Another app already uses the dedicated {role} callback")
             if len(matches) > 1:
                 raise RuntimeError(f"Multiple dedicated {role} clients exist")
             if matches:
@@ -142,6 +146,8 @@ def main():
         return
     if args.operator_json is None or args.output_dir is None:
         parser.error("--apply requires --operator-json and --output-dir")
+    # A TERM unwinds like an error, so the session still logs out (SIGKILL cannot).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("OAuth provisioning stopped by SIGTERM"))
     provision(args.operator_json, args.output_dir, provider, clients)
 
 
