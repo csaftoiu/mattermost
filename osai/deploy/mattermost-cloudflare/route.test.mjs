@@ -254,6 +254,35 @@ test("the shared form's successful login carries the plugin's checked continuati
   }
 });
 
+test("Mattermost pages get the versioned nav script and loading status on the canonical host only", async () => {
+  const added = [];
+  globalThis.HTMLRewriter = class {
+    on(selector, handler) {
+      const element = { prepend: (html) => added.push(["prepend", selector, html]), append: (html) => added.push(["append", selector, html]),
+        before: (html) => added.push(["before", selector, html]), remove: () => added.push(["remove", selector]) };
+      handler.element(element);
+      return this;
+    }
+    transform(response) { return response; }
+  };
+  try {
+    const page = async (origin) => {
+      added.length = 0;
+      await routeRequest(new Request(origin + "/osai/channels/town-square", { headers: { Cookie: "MMAUTHTOKEN=t" } }), env,
+        async () => new Response("<html><head></head></html>", { headers: { "Content-Type": "text/html" } }));
+      return added.map(([how, selector, html]) => [how, selector, html?.slice(0, 60)]);
+    };
+    const canonical = await page(env.OSAI_MM_ORIGIN);
+    assert.ok(canonical.some(([how, , html]) => how === "prepend" && html === `<script src="/sso/v2/nav.js?v=${assetRevision}"></script>`));
+    assert.ok(canonical.some(([how, selector]) => how === "before" && selector === "#initialPageLoadingScreen"));
+    const legacy = await page(env.OSAI_MM_LEGACY_ORIGIN);
+    assert.ok(!legacy.some(([how]) => how === "prepend" || how === "before"), "the retired host gets neither");
+    assert.ok(legacy.some(([how, , html]) => how === "append" && html.includes("/sso/theme.css")));
+  } finally {
+    delete globalThis.HTMLRewriter;
+  }
+});
+
 test("a guest's status is answered at the edge", async () => {
   const seen = [];
   const response = await routeRequest(new Request("https://mm.osaid.io/sso/v2/session", {
