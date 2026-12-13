@@ -31,12 +31,16 @@ function staticResponse(body, type, cache, extra = {}) {
 
 // Shared sign-in pieces answered at the edge on the canonical host. Returns
 // null when the request goes on to Mattermost.
-function edgeResponse(url, request, assets, warm) {
+function edgeResponse(url, request, assets, warm, paused) {
   if (formModes[url.pathname] && request.method === "POST") {
     // The form only posts here if its script never ran; drop the body unread.
     return redirect(url.pathname + url.search);
   }
   if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (paused && (formModes[url.pathname] || url.pathname === "/login" || url.pathname === "/signup_user_complete")) {
+    // No form while Mattermost is paused for a release: the paused app answers 503.
+    return null;
+  }
   if (url.pathname === "/login" || url.pathname === "/signup_user_complete") {
     return redirect(formRedirect(url));
   }
@@ -107,7 +111,7 @@ export async function routeRequest(request, env, forward, assets = {}, waitUntil
   if (canonical) {
     const edge = edgeResponse(url, request, assets, () => waitUntil(
       forward(new Request(new URL("/api/v4/system/ping", url))).then((r) => r.body?.cancel(), () => {}),
-    ));
+    ), env.OSAI_MM_MAINTENANCE === "1");
     if (edge) return edge;
   }
   const headers = new Headers(request.headers);

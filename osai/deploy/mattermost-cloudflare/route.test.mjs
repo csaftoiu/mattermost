@@ -53,6 +53,29 @@ test("the form paints at the edge when signed out and warms Mattermost", async (
   assert.deepEqual(signedIn.seen, ["/plugins/org.osaidefense.sso/v2/signup?return=x"]);
 });
 
+test("during a release pause sign-in goes to the paused app, not the form", async () => {
+  const paused = { ...env, OSAI_MM_MAINTENANCE: "1" };
+  for (const [path, upstream] of [
+    ["/sso/v2/signin?return=x", "/plugins/org.osaidefense.sso/v2/signin?return=x"],
+    ["/sso/signup", "/plugins/org.osaidefense.sso/signup"],
+    ["/login?redirect_to=%2F", "/login?redirect_to=%2F"],
+    ["/signup_user_complete", "/signup_user_complete"],
+  ]) {
+    const seen = [];
+    const warmed = [];
+    const response = await routeRequest(new Request(env.OSAI_MM_ORIGIN + path), paused, async (up) => {
+      seen.push(new URL(up.url).pathname + new URL(up.url).search);
+      return new Response("paused", { status: 503 });
+    }, {}, (p) => warmed.push(p));
+    assert.equal(response.status, 503, path);
+    assert.deepEqual(seen, [upstream]);
+    assert.equal(warmed.length, 0);
+  }
+  const font = await routeRequest(new Request(env.OSAI_MM_ORIGIN + "/sso/v2/fonts/public-sans.woff2"), paused,
+    async () => assert.fail("static files stay at the edge"), { publicSans: new Uint8Array([1]) });
+  assert.equal(font.status, 200);
+});
+
 test("prompt=none and native logout reach the SSO plugin", async () => {
   const silent = await route("/oauth/authorize?client_id=a&prompt=none");
   assert.deepEqual(silent.seen, ["/plugins/org.osaidefense.sso/v2/authorize?client_id=a&prompt=none"]);
